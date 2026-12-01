@@ -1,0 +1,163 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/mail"
+	"strings"
+	"unicode/utf8"
+
+	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+var (
+	ErrInvalidInput       = errors.New("invalid registration input")
+	ErrEmailAlreadyExists = errors.New("email already exists")
+	ErrInvalidCredentials = errors.New("invalid email or password")
+)
+
+type UserRepository interface {
+	CreateUser(
+		ctx context.Context,
+		arg generateddb.CreateUserParams,
+	) (generateddb.User, error)
+
+	GetUserByEmail(
+		ctx context.Context,
+		email string,
+	) (generateddb.User, error)
+}
+
+type Service struct {
+	users UserRepository
+}
+
+func NewService(users UserRepository) *Service {
+	return &Service{
+		users: users,
+	}
+}
+
+type RegisterInput struct {
+	Email       string
+	Password    string
+	DisplayName string
+}
+
+type RegisteredUser struct {
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	Timezone    string `json:"timezone"`
+}
+
+func (s *Service) Register(
+	ctx context.Context,
+	input RegisterInput,
+) (RegisteredUser, error) {
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+	displayName := strings.TrimSpace(input.DisplayName)
+
+	if email == "" || displayName == "" || input.Password == "" {
+		return RegisteredUser{}, ErrInvalidInput
+	}
+
+	if utf8.RuneCountInString(input.Password) < 12 {
+		return RegisteredUser{}, fmt.Errorf(
+			"%w: password must contain at least 12 characters",
+			ErrInvalidInput,
+		)
+	}
+
+	parsedEmail, err := mail.ParseAddress(email)
+	if err != nil || parsedEmail.Address != email {
+		return RegisteredUser{}, fmt.Errorf(
+			"%w: invalid email address",
+			ErrInvalidInput,
+		)
+	}
+
+	passwordHash, err := HashPassword(input.Password)
+	if err != nil {
+		return RegisteredUser{}, fmt.Errorf("hash password: %w", err)
+	}
+
+	user, err := s.users.CreateUser(ctx, generateddb.CreateUserParams{
+		Email:        email,
+		PasswordHash: passwordHash,
+		DisplayName:  displayName,
+	})
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) &&
+			pgErr.Code == "23505" &&
+			pgErr.ConstraintName == "users_email_idx" {
+			return RegisteredUser{}, ErrEmailAlreadyExists
+		}
+
+		return RegisteredUser{}, fmt.Errorf("create user: %w", err)
+	}
+
+	return RegisteredUser{
+		Email:       user.Email,
+		DisplayName: user.DisplayName,
+		Timezone:    user.Timezone,
+	}, nil
+}
+
+type LoginInput struct {
+	Email    string
+	Password string
+}
+
+func (s *Service) Login(
+	ctx context.Context,
+	input LoginInput,
+) (RegisteredUser, error) {
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+
+	if email == "" || input.Password == "" {
+		return RegisteredUser{}, ErrInvalidInput
+	}
+
+	parsedEmail, err := mail.ParseAddress(email)
+	if err != nil || parsedEmail.Address != email {
+		return RegisteredUser{}, ErrInvalidInput
+	}
+
+	user, err := s.users.GetUserByEmail(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RegisteredUser{}, ErrInvalidCredentials
+	}
+
+	if err != nil {
+		return RegisteredUser{}, fmt.Errorf(
+			"find user by email: %w",
+			err,
+		)
+	}
+
+	passwordMatches, err := VerifyPassword(
+		input.Password,
+		user.PasswordHash,
+	)
+
+	if err != nil {
+		return RegisteredUser{}, fmt.Errorf(
+			"verify stored password hash: %w",
+			err,
+		)
+	}
+
+	if !passwordMatches {
+		return RegisteredUser{}, ErrInvalidCredentials
+	}
+
+	return RegisteredUser{
+		Email:       user.Email,
+		DisplayName: user.DisplayName,
+		Timezone:    user.Timezone,
+	}, nil
+}
