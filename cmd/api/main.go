@@ -46,7 +46,14 @@ func main() {
 	}
 
 	authService := auth.NewService(api.queries)
-	authHandler := auth.NewHandler(authService)
+	sessionService := auth.NewSessionService(api.queries)
+	secureCookies := os.Getenv("COOKIE_SECURE") == "true"
+
+	authHandler := auth.NewHandler(
+		authService,
+		sessionService,
+		secureCookies,
+	)
 
 	router := chi.NewRouter()
 

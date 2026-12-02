@@ -11,6 +11,7 @@ import (
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 var (
@@ -51,6 +52,13 @@ type RegisteredUser struct {
 	Email       string `json:"email"`
 	DisplayName string `json:"display_name"`
 	Timezone    string `json:"timezone"`
+}
+
+type AuthenticatedUser struct {
+	ID          pgtype.UUID `json:"-"`
+	Email       string      `json:"email"`
+	DisplayName string      `json:"display_name"`
+	Timezone    string      `json:"timezone"`
 }
 
 func (s *Service) Register(
@@ -115,25 +123,25 @@ type LoginInput struct {
 func (s *Service) Login(
 	ctx context.Context,
 	input LoginInput,
-) (RegisteredUser, error) {
+) (AuthenticatedUser, error) {
 	email := strings.ToLower(strings.TrimSpace(input.Email))
 
 	if email == "" || input.Password == "" {
-		return RegisteredUser{}, ErrInvalidInput
+		return AuthenticatedUser{}, ErrInvalidInput
 	}
 
 	parsedEmail, err := mail.ParseAddress(email)
 	if err != nil || parsedEmail.Address != email {
-		return RegisteredUser{}, ErrInvalidInput
+		return AuthenticatedUser{}, ErrInvalidInput
 	}
 
 	user, err := s.users.GetUserByEmail(ctx, email)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return RegisteredUser{}, ErrInvalidCredentials
+		return AuthenticatedUser{}, ErrInvalidCredentials
 	}
 
 	if err != nil {
-		return RegisteredUser{}, fmt.Errorf(
+		return AuthenticatedUser{}, fmt.Errorf(
 			"find user by email: %w",
 			err,
 		)
@@ -145,17 +153,18 @@ func (s *Service) Login(
 	)
 
 	if err != nil {
-		return RegisteredUser{}, fmt.Errorf(
+		return AuthenticatedUser{}, fmt.Errorf(
 			"verify stored password hash: %w",
 			err,
 		)
 	}
 
 	if !passwordMatches {
-		return RegisteredUser{}, ErrInvalidCredentials
+		return AuthenticatedUser{}, ErrInvalidCredentials
 	}
 
-	return RegisteredUser{
+	return AuthenticatedUser{
+		ID:          user.ID,
 		Email:       user.Email,
 		DisplayName: user.DisplayName,
 		Timezone:    user.Timezone,

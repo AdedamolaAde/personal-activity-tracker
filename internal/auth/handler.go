@@ -5,15 +5,24 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 )
 
 type Handler struct {
-	service *Service
+	service        *Service
+	sessionService *SessionService
+	secureCookies  bool
 }
 
-func NewHandler(svc *Service) *Handler {
+func NewHandler(
+	svc *Service,
+	sessionSvc *SessionService,
+	secureCookies bool,
+) *Handler {
 	return &Handler{
-		service: svc,
+		service:        svc,
+		sessionService: sessionSvc,
+		secureCookies:  secureCookies,
 	}
 }
 
@@ -112,6 +121,23 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+
+	token, err := h.sessionService.Create(r.Context(), result.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "login failed")
+		return
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "session",
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   h.secureCookies,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  time.Now().Add(defaultSessionExpiry),
+		MaxAge:   int(defaultSessionExpiry.Seconds()),
+	})
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

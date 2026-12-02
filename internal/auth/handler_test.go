@@ -3,9 +3,12 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
 	"github.com/jackc/pgx/v5"
@@ -13,8 +16,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+func newTestHandlerWithSession(
+	mock *mockUserCreator,
+	sessionMock *mockSessionRepository,
+	secureCookies bool,
+) *Handler {
+	return NewHandler(
+		NewService(mock),
+		NewSessionService(sessionMock),
+		secureCookies,
+	)
+}
+
 func newTestHandler(mock *mockUserCreator) *Handler {
-	return NewHandler(NewService(mock))
+	return newTestHandlerWithSession(
+		mock,
+		&mockSessionRepository{},
+		false,
+	)
 }
 
 func TestRegisterHandlerSuccess(t *testing.T) {
@@ -186,10 +205,19 @@ func TestLoginHandlerSuccess(t *testing.T) {
 			PasswordHash: passwordHash,
 			DisplayName:  "Test User",
 			Timezone:     "Africa/Lagos",
+			ID: pgtype.UUID{
+				Bytes: [16]byte{1},
+				Valid: true,
+			},
 		},
 	}
+	sessionMock := &mockSessionRepository{}
 
-	handler := newTestHandler(mock)
+	handler := newTestHandlerWithSession(
+		mock,
+		sessionMock,
+		false,
+	)
 
 	body := []byte(`{
 		"email": "test@example.com",
@@ -211,6 +239,64 @@ func TestLoginHandlerSuccess(t *testing.T) {
 			recorder.Code, recorder.Body.String())
 	}
 
+	cookies := recorder.Result().Cookies()
+
+	if len(cookies) != 1 {
+		t.Fatalf("expected 1 cookie, got %d", len(cookies))
+	}
+
+	cookie := cookies[0]
+
+	if cookie.Name != "session" {
+		t.Errorf("expected cookie name session, got %q", cookie.Name)
+	}
+
+	if cookie.Value == "" {
+		t.Error("expected session cookie to contain a token")
+	}
+
+	if !cookie.HttpOnly {
+		t.Error("expected session cookie to be HttpOnly")
+	}
+
+	if cookie.Secure {
+		t.Error("expected Secure to be false in this test")
+	}
+
+	if cookie.SameSite != http.SameSiteLaxMode {
+		t.Errorf("expected SameSite=Lax, got %v", cookie.SameSite)
+	}
+
+	if cookie.Path != "/" {
+		t.Errorf("expected cookie path /, got %q", cookie.Path)
+	}
+
+	if cookie.MaxAge != int(defaultSessionExpiry.Seconds()) {
+		t.Errorf("unexpected cookie MaxAge: %d", cookie.MaxAge)
+	}
+
+	if cookie.Expires.IsZero() || !cookie.Expires.After(time.Now()) {
+		t.Error("expected cookie expiry to be in the future")
+	}
+
+	if !sessionMock.createArg.UserID.Valid {
+		t.Error("expected session to be associated with a valid user ID")
+	}
+
+	if sessionMock.createArg.UserID != mock.existingUser.ID {
+		t.Error("session was creasted for the wrong user")
+	}
+
+	expectedHash := HashSessionToken(cookie.Value)
+
+	if sessionMock.createArg.TokenHash != expectedHash {
+		t.Error("expected database to receive the hashed session token")
+	}
+
+	if sessionMock.createArg.TokenHash == cookie.Value {
+		t.Error("raw session token must not be stored in the database")
+	}
+
 	var response RegisteredUser
 
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
@@ -228,6 +314,7 @@ func TestLoginHandlerSuccess(t *testing.T) {
 	if response.Timezone != "Africa/Lagos" {
 		t.Errorf("unexpected timezone: %s", response.Timezone)
 	}
+
 }
 
 func TestLoginHandlerInvalidCredentials(t *testing.T) {
@@ -318,5 +405,64 @@ func TestLoginHandlerMultipleJSONValues(t *testing.T) {
 
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", recorder.Code)
+	}
+}
+
+func TestLoginHandlerSessionCreationFailure(t *testing.T) {
+	password := "correct-password-123"
+
+	passwordHash, err := HashPassword(password)
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+
+	mock := &mockUserCreator{
+		existingUser: generateddb.User{
+			ID: pgtype.UUID{
+				Bytes: [16]byte{1},
+				Valid: true,
+			},
+			Email:        "test@exmaple.com",
+			PasswordHash: passwordHash,
+			DisplayName:  "Test User",
+			Timezone:     "Africa/Lagos",
+		},
+	}
+
+	sessionMock := &mockSessionRepository{
+		createErr: errors.New("database unavailable"),
+	}
+
+	handler := newTestHandlerWithSession(
+		mock,
+		sessionMock,
+		false,
+	)
+
+	body := `{
+		"email":	"test@example.com",
+		"password":	"correct-password-123"
+	}`
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/login",
+		strings.NewReader(body),
+	)
+
+	recorder := httptest.NewRecorder()
+
+	handler.Login(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf(
+			"expected status %d, got %d",
+			http.StatusInternalServerError,
+			recorder.Code,
+		)
+	}
+
+	if len(recorder.Result().Cookies()) != 0 {
+		t.Error("expected no session cookie when session creation fails")
 	}
 }

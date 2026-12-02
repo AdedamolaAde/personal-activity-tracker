@@ -1,0 +1,47 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+)
+
+type contextKey string
+
+const userIDContextKey contextKey = "userID"
+
+func AuthMiddleware(
+	sessionService *SessionService,
+	next http.Handler,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie("session")
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+
+		session, err := sessionService.Validate(r.Context(), cookie.Value)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "invalid or expired session")
+			return
+
+		}
+
+		ctx := context.WithValue(
+			r.Context(),
+			userIDContextKey,
+			session.UserID.String(),
+		)
+
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func UserIDFromContext(ctx context.Context) (string, bool) {
+	userID, ok := ctx.Value(userIDContextKey).(string)
+	if !ok || userID == "" {
+		return "", false
+	}
+
+	return userID, true
+}
