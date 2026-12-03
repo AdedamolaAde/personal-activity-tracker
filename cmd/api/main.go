@@ -57,9 +57,32 @@ func main() {
 
 	router := chi.NewRouter()
 
+	// Public authentiction routes.
 	router.Route("/api/v1/auth", func(r chi.Router) {
 		r.Post("/register", authHandler.Register)
 		r.Post("/login", authHandler.Login)
+	})
+
+	// Protected API routes
+	router.Group(func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return auth.AuthMiddleware(sessionService, next)
+		})
+
+		r.Post("/api/v1/auth/logout", authHandler.Logout)
+
+		r.Get("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
+			userID, ok := auth.UserIDFromContext(r.Context())
+			if !ok {
+				http.Error(w, "authentication context missing", http.StatusInternalServerError)
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]string{
+				"user_id": userID,
+			})
+		})
 	})
 
 	router.Get("/health", func(w http.ResponseWriter, r *http.Request) {

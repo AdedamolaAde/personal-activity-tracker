@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -464,5 +465,119 @@ func TestLoginHandlerSessionCreationFailure(t *testing.T) {
 
 	if len(recorder.Result().Cookies()) != 0 {
 		t.Error("expected no session cookie when session creation fails")
+	}
+}
+
+func TestLogoutHandlerSuccess(t *testing.T) {
+	sessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	sessionMock := &mockSessionRepository{}
+
+	handler := newTestHandlerWithSession(
+		&mockUserCreator{},
+		sessionMock,
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/logout",
+		nil,
+	)
+
+	ctx := context.WithValue(
+		request.Context(),
+		sessionIDContextKey,
+		sessionID,
+	)
+
+	request = request.WithContext(ctx)
+
+	recorder := httptest.NewRecorder()
+
+	handler.Logout(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s",
+			recorder.Code, recorder.Body.String())
+	}
+
+	if sessionMock.deletedID != sessionID {
+		t.Error("expected the correct session to be revoked")
+	}
+
+	cookies := recorder.Result().Cookies()
+
+	if len(cookies) != 1 {
+		t.Fatalf("expected 1 cookie, got %d", len(cookies))
+	}
+
+	cookie := cookies[0]
+
+	if cookie.Name != "session" {
+		t.Errorf("expected session cookie, got %q", cookie.Name)
+	}
+
+	if cookie.Value != "" {
+		t.Error("expected cleared cookie value")
+	}
+
+	if cookie.MaxAge != -1 {
+		t.Errorf("expected Maxage -1, got %d", cookie.MaxAge)
+	}
+
+	if !cookie.HttpOnly {
+		t.Error("expected cookie to remain HttpOnly")
+	}
+
+	if cookie.Path != "/" {
+		t.Errorf("expected cookie path /, got %q", cookie.Path)
+	}
+}
+
+func TestLogoutHandlerRevocationFailure(t *testing.T) {
+	sessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	sessionMock := &mockSessionRepository{
+		deleteErr: errors.New("database unavailable"),
+	}
+
+	handler := newTestHandlerWithSession(
+		&mockUserCreator{},
+		sessionMock,
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/logout",
+		nil,
+	)
+
+	ctx := context.WithValue(
+		request.Context(),
+		sessionIDContextKey,
+		sessionID,
+	)
+
+	request = request.WithContext(ctx)
+
+	recorder := httptest.NewRecorder()
+
+	handler.Logout(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d: %s",
+			recorder.Code, recorder.Body.String())
+	}
+
+	if len(recorder.Result().Cookies()) != 0 {
+		t.Error("expected no cleared cookie when revocation fails")
 	}
 }

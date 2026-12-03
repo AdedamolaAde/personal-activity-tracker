@@ -3,11 +3,16 @@ package auth
 import (
 	"context"
 	"net/http"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type contextKey string
 
-const userIDContextKey contextKey = "userID"
+const (
+	userIDContextKey    contextKey = "userID"
+	sessionIDContextKey contextKey = "sessionID"
+)
 
 func AuthMiddleware(
 	sessionService *SessionService,
@@ -24,13 +29,18 @@ func AuthMiddleware(
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "invalid or expired session")
 			return
-
 		}
 
 		ctx := context.WithValue(
 			r.Context(),
 			userIDContextKey,
 			session.UserID.String(),
+		)
+
+		ctx = context.WithValue(
+			ctx,
+			sessionIDContextKey,
+			session.ID,
 		)
 
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -42,6 +52,15 @@ func UserIDFromContext(ctx context.Context) (string, bool) {
 	if !ok || userID == "" {
 		return "", false
 	}
-
 	return userID, true
+}
+
+func SessionIDFromContext(ctw context.Context) (pgtype.UUID, bool) {
+	sessionID, ok := ctw.Value(sessionIDContextKey).(pgtype.UUID)
+	if !ok || !sessionID.Valid {
+		return pgtype.UUID{}, false
+	}
+
+	return sessionID, true
+
 }
