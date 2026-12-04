@@ -12,6 +12,7 @@ import (
 	"time"
 
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -35,6 +36,26 @@ func newTestHandler(mock *mockUserCreator) *Handler {
 		&mockSessionRepository{},
 		false,
 	)
+}
+
+func addAuthContext(
+	r *http.Request,
+	userID pgtype.UUID,
+	sessionID pgtype.UUID,
+) *http.Request {
+	ctx := context.WithValue(
+		r.Context(),
+		userIDContextKey,
+		userID.String(),
+	)
+
+	ctx = context.WithValue(
+		ctx,
+		sessionIDContextKey,
+		sessionID,
+	)
+
+	return r.WithContext(ctx)
 }
 
 func TestRegisterHandlerSuccess(t *testing.T) {
@@ -579,5 +600,360 @@ func TestLogoutHandlerRevocationFailure(t *testing.T) {
 
 	if len(recorder.Result().Cookies()) != 0 {
 		t.Error("expected no cleared cookie when revocation fails")
+	}
+}
+
+func TestListSessionsHandlerSuccess(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	currentSessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	otherSessionID := pgtype.UUID{
+		Bytes: [16]byte{3},
+		Valid: true,
+	}
+
+	mock := &mockSessionRepository{
+		listedSessions: []generateddb.ListActiveSessionsForUserRow{
+			{
+				ID:        currentSessionID,
+				UserID:    userID,
+				CreatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				LastUsedAt: pgtype.Timestamptz{
+					Time:  time.Now(),
+					Valid: true,
+				},
+				ExpiresAt: pgtype.Timestamptz{
+					Time:  time.Now().Add(24 * time.Hour),
+					Valid: true,
+				},
+			},
+			{
+				ID:        otherSessionID,
+				UserID:    userID,
+				CreatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				ExpiresAt: pgtype.Timestamptz{
+					Time:  time.Now().Add(48 * time.Hour),
+					Valid: true,
+				},
+			},
+		},
+	}
+
+	handler := newTestHandlerWithSession(
+		&mockUserCreator{},
+		mock,
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/auth/sessions",
+		nil,
+	)
+
+	request = addAuthContext(request, userID, currentSessionID)
+
+	recorder := httptest.NewRecorder()
+
+	handler.ListSessions(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s",
+			recorder.Code, recorder.Body.String())
+	}
+
+	if mock.listUserID != userID {
+		t.Fatal("expected sessions to be retrieved for the authenticated user")
+	}
+
+	var response []sessionResponse
+
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	if len(response) != 2 {
+		t.Fatalf("expected 2 sessions, got %d", len(response))
+	}
+
+	if !response[0].IsCurrent {
+		t.Error("expected the first session to be marked as current")
+	}
+
+	if response[1].IsCurrent {
+		t.Error("expected the second session not to be marked as current")
+	}
+
+	if response[0].LastUsedAt == nil {
+		t.Error("expected last_used_at to be populated")
+	}
+
+	if response[1].LastUsedAt != nil {
+		t.Error("expected last_used_at to be null for an unused session")
+	}
+
+	body := recorder.Body.String()
+
+	if strings.Contains(body, "token_hash") {
+		t.Error("response must not expose token hashes")
+	}
+
+	if strings.Contains(body, "user_id") {
+		t.Error("response must not expose internal user IDs")
+	}
+}
+
+func TestListSessionsHandlerDatabaseError(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	sessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	mock := &mockSessionRepository{
+		listErr: errors.New("database unavailable"),
+	}
+
+	handler := newTestHandlerWithSession(
+		&mockUserCreator{},
+		mock,
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/auth/sessions",
+		nil,
+	)
+
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+
+	handler.ListSessions(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", recorder.Code)
+	}
+}
+
+func TestRevokeSessionHandlerSuccress(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	currentSessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	targetSessionID := pgtype.UUID{
+		Bytes: [16]byte{3},
+		Valid: true,
+	}
+
+	mock := &mockSessionRepository{
+		deleteForUserRowsAffected: 1,
+	}
+
+	handler := newTestHandlerWithSession(
+		&mockUserCreator{},
+		mock,
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodConnect,
+		"/api/v1/auth/sessions"+targetSessionID.String(),
+		nil,
+	)
+
+	request = addAuthContext(request, userID, currentSessionID)
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("sessionID", targetSessionID.String())
+	request = request.WithContext(context.WithValue(
+		request.Context(),
+		chi.RouteCtxKey,
+		rctx,
+	))
+
+	recorder := httptest.NewRecorder()
+
+	handler.RevokeSession(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s",
+			recorder.Code, recorder.Body.String())
+	}
+
+	if mock.deleteForUserArg.ID != targetSessionID {
+		t.Error("expected revocation to be scoped to the authenticated user")
+	}
+
+	if mock.deleteForUserArg.UserID != userID {
+		t.Error("expected revocation to be scoped to the authenticated user")
+	}
+
+	if len(recorder.Result().Cookies()) != 0 {
+		t.Error("expected current session cookie to remain untouched")
+	}
+}
+
+func TestRevokeCurrentSessionClearsCookie(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	currentSessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	mock := &mockSessionRepository{
+		deleteForUserRowsAffected: 1,
+	}
+
+	handler := newTestHandlerWithSession(
+		&mockUserCreator{},
+		mock,
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/auth/sessions/"+currentSessionID.String(),
+		nil,
+	)
+
+	request = addAuthContext(request, userID, currentSessionID)
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("sessionID", currentSessionID.String())
+	request = request.WithContext(context.WithValue(
+		request.Context(),
+		chi.RouteCtxKey,
+		rctx,
+	))
+
+	recorder := httptest.NewRecorder()
+
+	handler.RevokeSession(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", recorder.Code)
+	}
+
+	cookies := recorder.Result().Cookies()
+
+	if len(cookies) != 1 {
+		t.Fatalf("expected 1 clearing cookie, got %d", len(cookies))
+	}
+
+	if cookies[0].Name != "session" || cookies[0].MaxAge != -1 {
+		t.Error("expected the session cookie to be cleared")
+	}
+}
+
+func TestRevokeSessionHandlerInvalidID(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	currentSessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	handler := newTestHandler(&mockUserCreator{})
+
+	request := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/auth/sessions/invalid-id",
+		nil,
+	)
+
+	request = addAuthContext(request, userID, currentSessionID)
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("sessionID", "invalid-id")
+	request = request.WithContext(context.WithValue(
+		request.Context(),
+		chi.RouteCtxKey,
+		rctx,
+	))
+
+	recorder := httptest.NewRecorder()
+
+	handler.RevokeSession(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", recorder.Code)
+	}
+}
+
+func TestRevokeSessionHandlerNotFound(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	currentSessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	targetSessionID := pgtype.UUID{
+		Bytes: [16]byte{3},
+		Valid: true,
+	}
+
+	mock := &mockSessionRepository{
+		deleteForUserRowsAffected: 0,
+	}
+
+	handler := newTestHandlerWithSession(
+		&mockUserCreator{},
+		mock,
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/auth/sessions/"+targetSessionID.String(),
+		nil,
+	)
+
+	request = addAuthContext(request, userID, currentSessionID)
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("sessionID", targetSessionID.String())
+	request = request.WithContext(context.WithValue(
+		request.Context(),
+		chi.RouteCtxKey,
+		rctx,
+	))
+
+	recorder := httptest.NewRecorder()
+
+	handler.RevokeSession(recorder, request)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d: %s",
+			recorder.Code, recorder.Body.String())
 	}
 }

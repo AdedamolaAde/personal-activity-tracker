@@ -14,9 +14,11 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteSession(ctx context.Context, id pgtype.UUID) error
+	DeleteSessionForUser(ctx context.Context, arg DeleteSessionForUserParams) (int64, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash string) (Session, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
+	ListActiveSessionsForUser(ctx context.Context, userID pgtype.UUID) ([]ListActiveSessionsForUserRow, error)
 	UpdateSessionLastUsed(ctx context.Context, id pgtype.UUID) error
 }
 

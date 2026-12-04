@@ -24,6 +24,14 @@ type mockSessionRepository struct {
 
 	deletedID pgtype.UUID
 	updatedID pgtype.UUID
+
+	listedSessions []generateddb.ListActiveSessionsForUserRow
+	listErr        error
+	listUserID     pgtype.UUID
+
+	deleteForUserErr          error
+	deleteForUserRowsAffected int64
+	deleteForUserArg          generateddb.DeleteSessionForUserParams
 }
 
 func (m *mockSessionRepository) CreateSession(
@@ -64,6 +72,31 @@ func (m *mockSessionRepository) UpdateSessionLastUsed(
 ) error {
 	m.updatedID = id
 	return m.updateErr
+}
+
+func (m *mockSessionRepository) ListActiveSessionsForUser(
+	_ context.Context,
+	userID pgtype.UUID,
+) ([]generateddb.ListActiveSessionsForUserRow, error) {
+	m.listUserID = userID
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+
+	return m.listedSessions, nil
+}
+
+func (m *mockSessionRepository) DeleteSessionForUser(
+	_ context.Context,
+	arg generateddb.DeleteSessionForUserParams,
+) (int64, error) {
+	m.deleteForUserArg = arg
+
+	if m.deleteForUserErr != nil {
+		return 0, m.deleteForUserErr
+	}
+
+	return m.deleteForUserRowsAffected, nil
 }
 
 func TestCreateSessionSuccess(t *testing.T) {
@@ -246,5 +279,127 @@ func TestRevokeSessionDatabaseError(t *testing.T) {
 
 	if err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestListActiveSessionsSuccess(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	expected := []generateddb.ListActiveSessionsForUserRow{
+		{
+			ID: pgtype.UUID{
+				Bytes: [16]byte{2},
+				Valid: true,
+			},
+			UserID: userID,
+		},
+	}
+
+	mock := &mockSessionRepository{
+		listedSessions: expected,
+	}
+
+	service := NewSessionService(mock)
+
+	sessions, err := service.ListActiveSessions(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("list active session: %v", err)
+	}
+
+	if mock.listUserID != userID {
+		t.Fatal("expected the supplied user ID to be used")
+	}
+
+	if len(sessions) != len(expected) {
+		t.Fatalf("expected %d sessions, got %d", len(expected), len(sessions))
+	}
+
+	if sessions[0].ID != expected[0].ID {
+		t.Fatal("expected the returned session ID")
+	}
+}
+
+func TestListActiveSessionsDatabaseError(t *testing.T) {
+	mock := &mockSessionRepository{
+		listErr: errors.New("database unavailable"),
+	}
+
+	service := NewSessionService(mock)
+
+	_, err := service.ListActiveSessions(
+		context.Background(),
+		pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+	)
+
+	if err == nil {
+		t.Fatal("expected a database error")
+	}
+}
+
+func TestRevokeSessionForUserSuccess(t *testing.T) {
+	sessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	mock := &mockSessionRepository{deleteForUserRowsAffected: 1}
+
+	service := NewSessionService(mock)
+
+	err := service.RevokeForUser(context.Background(), sessionID, userID)
+	if err != nil {
+		t.Fatalf("revoke session: %v", err)
+	}
+
+	if mock.deleteForUserArg.ID != sessionID {
+		t.Fatal("expected the supplied session ID")
+	}
+
+	if mock.deleteForUserArg.UserID != userID {
+		t.Fatal("expected the supplied user ID")
+	}
+}
+
+func TestRevokeSessionForUserNotFound(t *testing.T) {
+	mock := &mockSessionRepository{
+		deleteForUserRowsAffected: 0,
+	}
+
+	service := NewSessionService(mock)
+
+	err := service.RevokeForUser(
+		context.Background(),
+		pgtype.UUID{Bytes: [16]byte{2}, Valid: true},
+		pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+	)
+
+	if !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected ErrSessionNotFound, got %v", err)
+	}
+}
+
+func TestRevokeSessionForUserDatabaseError(t *testing.T) {
+	mock := &mockSessionRepository{
+		deleteForUserErr: errors.New("database unavailable"),
+	}
+
+	service := NewSessionService(mock)
+
+	err := service.RevokeForUser(
+		context.Background(),
+		pgtype.UUID{Bytes: [16]byte{2}, Valid: true},
+		pgtype.UUID{Bytes: [16]byte{2}, Valid: true},
+	)
+
+	if err == nil {
+		t.Fatal("expected a databse error")
 	}
 }

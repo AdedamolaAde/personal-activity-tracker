@@ -71,6 +71,9 @@ func main() {
 
 		r.Post("/api/v1/auth/logout", authHandler.Logout)
 
+		r.Get("/api/v1/auth/sessions", authHandler.ListSessions)
+		r.Delete("/api/v1/auth/sessions/{sessionID}", authHandler.RevokeSession)
+
 		r.Get("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 			userID, ok := auth.UserIDFromContext(r.Context())
 			if !ok {

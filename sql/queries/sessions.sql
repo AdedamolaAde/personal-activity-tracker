@@ -40,3 +40,22 @@ WHERE id = $1;
 UPDATE sessions
 SET last_used_at = now()
 WHERE id = $1;
+
+
+-- name: ListActiveSessionsForUser :many
+SELECT
+    id,
+    user_id,
+    expires_at,
+    created_at,
+    last_used_at
+FROM sessions
+WHERE user_id = $1
+  AND expires_at > now()
+ORDER BY created_at DESC;
+
+
+-- name: DeleteSessionForUser :execrows
+DELETE FROM sessions
+WHERE id = $1
+  AND user_id = $2;

@@ -14,7 +14,17 @@ import (
 
 const defaultSessionExpiry = 7 * 24 * time.Hour
 
-var ErrInvalidSession = errors.New("invalid or expired session")
+var (
+	ErrInvalidSession  = errors.New("invalid or expired session")
+	ErrSessionNotFound = errors.New("session not found")
+)
+
+type ActiveSession struct {
+	ID         pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+}
 
 type SessionRepository interface {
 	CreateSession(
@@ -36,6 +46,16 @@ type SessionRepository interface {
 		ctx context.Context,
 		id pgtype.UUID,
 	) error
+
+	ListActiveSessionsForUser(
+		ctx context.Context,
+		userID pgtype.UUID,
+	) ([]generateddb.ListActiveSessionsForUserRow, error)
+
+	DeleteSessionForUser(
+		ctx context.Context,
+		arg generateddb.DeleteSessionForUserParams,
+	) (int64, error)
 }
 
 type SessionService struct {
@@ -111,6 +131,53 @@ func (s *SessionService) Revoke(
 ) error {
 	if err := s.sessions.DeleteSession(ctx, id); err != nil {
 		return fmt.Errorf("revoke session: %w", err)
+	}
+
+	return nil
+}
+
+func (s *SessionService) ListActiveSessions(
+	ctx context.Context,
+	userID pgtype.UUID,
+) ([]ActiveSession, error) {
+	sessions, err := s.sessions.ListActiveSessionsForUser(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list active session: %w", err)
+	}
+
+	result := make([]ActiveSession, 0, len(sessions))
+
+	for _, session := range sessions {
+		result = append(result, ActiveSession{
+			ID:         session.ID,
+			CreatedAt:  session.CreatedAt,
+			LastUsedAt: session.LastUsedAt,
+			ExpiresAt:  session.ExpiresAt,
+		})
+	}
+
+	return result, nil
+}
+
+func (s *SessionService) RevokeForUser(
+	ctx context.Context,
+	sessionID pgtype.UUID,
+	userID pgtype.UUID,
+) error {
+	rowsAffected, err := s.sessions.DeleteSessionForUser(
+		ctx,
+		generateddb.DeleteSessionForUserParams{
+			ID:     sessionID,
+			UserID: userID,
+		},
+	)
+
+	if err != nil {
+		return fmt.Errorf("revoke user session: %w", err)
+	}
+
+	if rowsAffected == 0 {
+		return ErrSessionNotFound
 	}
 
 	return nil
