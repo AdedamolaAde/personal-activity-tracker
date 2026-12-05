@@ -12,20 +12,23 @@ import (
 )
 
 type Handler struct {
-	service        *Service
-	sessionService *SessionService
-	secureCookies  bool
+	service            *Service
+	sessionService     *SessionService
+	accessTokenService *AccessTokenService
+	secureCookies      bool
 }
 
 func NewHandler(
 	svc *Service,
 	sessionSvc *SessionService,
+	accessTokenSvc *AccessTokenService,
 	secureCookies bool,
 ) *Handler {
 	return &Handler{
-		service:        svc,
-		sessionService: sessionSvc,
-		secureCookies:  secureCookies,
+		service:            svc,
+		sessionService:     sessionSvc,
+		accessTokenService: accessTokenSvc,
+		secureCookies:      secureCookies,
 	}
 }
 
@@ -50,6 +53,31 @@ type sessionResponse struct {
 	LastUsedAt *string `json:"last_used_at"`
 	ExpiresAt  string  `json:"expires_at"`
 	IsCurrent  bool    `json:"is_current"`
+}
+
+type createAccessTokenRequest struct {
+	Name      string     `json:"name"`
+	Scopes    []string   `json:"scopes"`
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+type accessTokenResponse struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Scopes     []string `json:"scopes"`
+	ExpiresAt  *string  `json:"expires_at"`
+	RevokedAt  *string  `json:"revoked_at"`
+	LastUsedAt *string  `json:"last_used_at"`
+	CreatedAt  string   `json:"created_at"`
+}
+
+type createdAccessTokenResponse struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Scopes    []string `json:"scopes"`
+	ExpiresAt *string  `json:"expires_at"`
+	CreatedAt string   `json:"created_at"`
+	Token     string   `json:"token"`
 }
 
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
@@ -294,4 +322,159 @@ func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	json.NewEncoder(w).Encode(response)
+}
+
+func (h *Handler) CreateAccessToken(w http.ResponseWriter, r *http.Request) {
+	var req createAccessTokenRequest
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	var extra interface{}
+	if err := decoder.Decode(&extra); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "request must contain only one JSON object")
+		return
+	}
+
+	userIDString, ok := UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var userID pgtype.UUID
+	if err := userID.Scan(userIDString); err != nil {
+		writeError(w, http.StatusInternalServerError, "invalid authentication context")
+		return
+	}
+
+	created, err := h.accessTokenService.Create(
+		r.Context(),
+		userID,
+		req.Name,
+		req.Scopes,
+		req.ExpiresAt,
+	)
+	if err != nil {
+		if errors.Is(err, ErrInvalidAccessTokenName) {
+			writeError(w, http.StatusBadRequest, "access token name is required")
+			return
+		}
+
+		writeError(w, http.StatusInternalServerError, "could not create access token")
+		return
+	}
+
+	var expiresAt *string
+	if created.ExpiresAt.Valid {
+		formatted := created.ExpiresAt.Time.Format(time.RFC3339)
+		expiresAt = &formatted
+	}
+
+	response := createdAccessTokenResponse{
+		ID:        created.ID.String(),
+		Name:      created.Name,
+		Scopes:    created.Scopes,
+		ExpiresAt: expiresAt,
+		CreatedAt: created.CreatedAt.Time.Format(time.RFC3339),
+		Token:     created.Token,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(response)
+}
+
+func (h *Handler) ListAccessTokens(w http.ResponseWriter, r *http.Request) {
+	userIDString, ok := UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var userID pgtype.UUID
+	if err := userID.Scan(userIDString); err != nil {
+		writeError(w, http.StatusInternalServerError, "invalid authentication context")
+		return
+	}
+
+	tokens, err := h.accessTokenService.List(r.Context(), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not retrieve access tokens")
+		return
+	}
+
+	response := make([]accessTokenResponse, 0, len(tokens))
+
+	for _, token := range tokens {
+		item := accessTokenResponse{
+			ID:        token.ID.String(),
+			Name:      token.Name,
+			Scopes:    token.Scopes,
+			CreatedAt: token.CreatedAt.Time.Format(time.RFC3339),
+		}
+
+		if token.ExpiresAt.Valid {
+			value := token.ExpiresAt.Time.Format(time.RFC3339)
+			item.ExpiresAt = &value
+		}
+
+		if token.RevokedAt.Valid {
+			value := token.RevokedAt.Time.Format(time.RFC3339)
+			item.RevokedAt = &value
+		}
+
+		if token.LastUsedAt.Valid {
+			value := token.LastUsedAt.Time.Format(time.RFC3339)
+			item.LastUsedAt = &value
+		}
+
+		response = append(response, item)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(response)
+}
+
+func (h *Handler) RevokeAccessToken(w http.ResponseWriter, r *http.Request) {
+	userIDString, ok := UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var userID pgtype.UUID
+	if err := userID.Scan(userIDString); err != nil {
+		writeError(w, http.StatusInternalServerError, "invalid authentication context")
+		return
+	}
+
+	tokenIDString := chi.URLParam(r, "tokenID")
+
+	var tokenID pgtype.UUID
+	if err := tokenID.Scan(tokenIDString); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid access token ID")
+		return
+	}
+
+	err := h.accessTokenService.Revoke(r.Context(), tokenID, userID)
+	if err != nil {
+		if errors.Is(err, ErrAccessTokenNotFound) {
+			writeError(w, http.StatusNotFound, "access token not found")
+			return
+		}
+
+		writeError(w, http.StatusInternalServerError, "could not revoke access token")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }

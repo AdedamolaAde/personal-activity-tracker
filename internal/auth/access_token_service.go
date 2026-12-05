@@ -73,7 +73,7 @@ func (s *AccessTokenService) Create(
 ) (CreatedAccessToken, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return CreatedAccessToken{}, ErrInvalidAccessToken
+		return CreatedAccessToken{}, ErrInvalidAccessTokenName
 	}
 
 	token, err := GenerateAccessToken()

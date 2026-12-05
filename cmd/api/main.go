@@ -47,11 +47,13 @@ func main() {
 
 	authService := auth.NewService(api.queries)
 	sessionService := auth.NewSessionService(api.queries)
+	accessTokenService := auth.NewAccessTokenService(api.queries)
 	secureCookies := os.Getenv("COOKIE_SECURE") == "true"
 
 	authHandler := auth.NewHandler(
 		authService,
 		sessionService,
+		accessTokenService,
 		secureCookies,
 	)
 
@@ -73,6 +75,10 @@ func main() {
 
 		r.Get("/api/v1/auth/sessions", authHandler.ListSessions)
 		r.Delete("/api/v1/auth/sessions/{sessionID}", authHandler.RevokeSession)
+
+		r.Post("/api/v1/auth/tokens", authHandler.CreateAccessToken)
+		r.Get("/api/v1/auth/tokens", authHandler.ListAccessTokens)
+		r.Delete("/api/v1/auth/tokens/{tokenID}", authHandler.RevokeAccessToken)
 
 		r.Get("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 			userID, ok := auth.UserIDFromContext(r.Context())

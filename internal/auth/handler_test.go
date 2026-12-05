@@ -26,6 +26,7 @@ func newTestHandlerWithSession(
 	return NewHandler(
 		NewService(mock),
 		NewSessionService(sessionMock),
+		NewAccessTokenService(&mockAccessTokenRepository{}),
 		secureCookies,
 	)
 }
