@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -76,7 +77,11 @@ func AccessTokenMiddleware(
 
 		accessToken, err := accessTokenService.Validate(r.Context(), token)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid or expired access token")
+			if errors.Is(err, ErrInvalidAccessToken) {
+				writeError(w, http.StatusUnauthorized, "invalid or expired access token")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
 

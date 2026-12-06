@@ -79,6 +79,13 @@ func main() {
 		r.Post("/api/v1/auth/tokens", authHandler.CreateAccessToken)
 		r.Get("/api/v1/auth/tokens", authHandler.ListAccessTokens)
 		r.Delete("/api/v1/auth/tokens/{tokenID}", authHandler.RevokeAccessToken)
+	})
+
+	// Access-token protected API routes
+	router.Group(func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return auth.AccessTokenMiddleware(accessTokenService, next)
+		})
 
 		r.Get("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 			userID, ok := auth.UserIDFromContext(r.Context())
