@@ -14,6 +14,7 @@ type contextKey string
 const (
 	userIDContextKey    contextKey = "userID"
 	sessionIDContextKey contextKey = "sessionID"
+	scopesContextKey    contextKey = "scopes"
 )
 
 func AuthMiddleware(
@@ -91,7 +92,32 @@ func AccessTokenMiddleware(
 			accessToken.UserID.String(),
 		)
 
+		ctx = context.WithValue(
+			ctx,
+			scopesContextKey,
+			accessToken.Scopes,
+		)
+
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func RequireScope(requiredScope string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scopes, ok := ScopesFromContext(r.Context())
+		if !ok {
+			writeError(w, http.StatusForbidden, "insufficient permissions")
+			return
+		}
+
+		for _, scope := range scopes {
+			if scope == requiredScope {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+
+		writeError(w, http.StatusForbidden, "insufficient permissions")
 	})
 }
 
@@ -101,6 +127,15 @@ func UserIDFromContext(ctx context.Context) (string, bool) {
 		return "", false
 	}
 	return userID, true
+}
+
+func ScopesFromContext(ctx context.Context) ([]string, bool) {
+	scopes, ok := ctx.Value(scopesContextKey).([]string)
+	if !ok {
+		return nil, false
+	}
+
+	return scopes, true
 }
 
 func SessionIDFromContext(ctw context.Context) (pgtype.UUID, bool) {

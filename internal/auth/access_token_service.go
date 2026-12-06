@@ -13,9 +13,10 @@ import (
 )
 
 var (
-	ErrInvalidAccessToken     = errors.New("invalid or expired access token")
-	ErrAccessTokenNotFound    = errors.New("access token not found")
-	ErrInvalidAccessTokenName = errors.New("access token name cannot be empty")
+	ErrInvalidAccessToken      = errors.New("invalid or expired access token")
+	ErrAccessTokenNotFound     = errors.New("access token not found")
+	ErrInvalidAccessTokenName  = errors.New("access token name cannot be empty")
+	ErrInvalidAccessTokenScope = errors.New("invalid access token scope")
 )
 
 type AccessTokenRepository interface {
@@ -74,6 +75,10 @@ func (s *AccessTokenService) Create(
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return CreatedAccessToken{}, ErrInvalidAccessTokenName
+	}
+
+	if err := validateAccessTokenScopes(scopes); err != nil {
+		return CreatedAccessToken{}, err
 	}
 
 	token, err := GenerateAccessToken()
@@ -182,6 +187,36 @@ func (s *AccessTokenService) Revoke(
 
 	if rowsAffected == 0 {
 		return ErrAccessTokenNotFound
+	}
+
+	return nil
+}
+
+var allowedAccessTokenScopes = map[string]struct{}{
+	"profile:read":       {},
+	"applications:read":  {},
+	"applications:write": {},
+	"tasks:read":         {},
+	"tasks:write":        {},
+	"activities:read":    {},
+	"activities:write":   {},
+}
+
+func validateAccessTokenScopes(scopes []string) error {
+	seen := make(map[string]struct{}, len(scopes))
+
+	for _, scope := range scopes {
+		scope = strings.TrimSpace(scope)
+
+		if _, ok := allowedAccessTokenScopes[scope]; !ok {
+			return fmt.Errorf("%w: %s", ErrInvalidAccessTokenScope, scope)
+		}
+
+		if _, exists := seen[scope]; exists {
+			return fmt.Errorf("%w: duplicate scope %s", ErrInvalidAccessTokenScope, scope)
+		}
+
+		seen[scope] = struct{}{}
 	}
 
 	return nil

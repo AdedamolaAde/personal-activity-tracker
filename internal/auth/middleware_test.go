@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -313,6 +314,7 @@ func TestAccessTokenMiddlewareValidToken(t *testing.T) {
 		foundToken: generateddb.AccessToken{
 			ID:     tokenID,
 			UserID: userID,
+			Scopes: []string{"profile:read", "applications:read"},
 			ExpiresAt: pgtype.Timestamptz{
 				Time:  time.Now().Add(time.Hour),
 				Valid: true,
@@ -335,6 +337,20 @@ func TestAccessTokenMiddlewareValidToken(t *testing.T) {
 				userID.String(), gotUserID)
 		}
 
+		gotScopes, ok := ScopesFromContext(r.Context())
+		if !ok {
+			t.Error("expected scopes in request context")
+			return
+		}
+
+		if len(gotScopes) != 2 {
+			t.Fatalf("expected 2 scopes, got %d", len(gotScopes))
+		}
+
+		if gotScopes[0] != "profile:read" || gotScopes[1] != "applications:read" {
+			t.Errorf("unexpected scopes: %v", gotScopes)
+		}
+
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -353,5 +369,103 @@ func TestAccessTokenMiddlewareValidToken(t *testing.T) {
 	if repo.updatedID != tokenID {
 		t.Errorf("expected last-used update for token %v, got %v",
 			tokenID, repo.updatedID)
+	}
+}
+
+func TestScopesFromContext(t *testing.T) {
+	ctx := context.WithValue(
+		context.Background(),
+		scopesContextKey,
+		[]string{"profile:read"},
+	)
+
+	scopes, ok := ScopesFromContext(ctx)
+
+	if !ok {
+		t.Fatal("expected scopes to be found")
+	}
+
+	if len(scopes) != 1 || scopes[0] != "profile:read" {
+		t.Fatalf("unexpected scopes: %v", scopes)
+	}
+}
+
+func TestScopesFromContextMissing(t *testing.T) {
+	scopes, ok := ScopesFromContext(context.Background())
+
+	if ok {
+		t.Fatal("expected scopes not to be found")
+	}
+
+	if scopes != nil {
+		t.Fatalf("expected nil scopes, got %v", scopes)
+	}
+}
+
+func TestRequireScopeAllowed(t *testing.T) {
+	ctx := context.WithValue(
+		context.Background(),
+		scopesContextKey,
+		[]string{"profile:read", "applications:read"},
+	)
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := RequireScope("applications:read", next)
+
+	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	request = request.WithContext(ctx)
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", recorder.Code)
+	}
+}
+
+func TestRequireScopeMissing(t *testing.T) {
+	ctx := context.WithValue(
+		context.Background(),
+		scopesContextKey,
+		[]string{"profile:read"},
+	)
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("next handler should not be called")
+	})
+
+	handler := RequireScope("applications:write", next)
+
+	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	request = request.WithContext(ctx)
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("expected status 403, got %d", recorder.Code)
+	}
+}
+
+func TestRequireScopeMissingContext(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("next handler should not be called")
+	})
+
+	handler := RequireScope(
+		"profile:read",
+		next,
+	)
+
+	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("expected status 403, got %d", recorder.Code)
 	}
 }

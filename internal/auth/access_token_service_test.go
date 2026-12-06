@@ -553,3 +553,51 @@ func TestValidateAccessTokenUpdateLastUsedError(t *testing.T) {
 		t.Fatal("expected last-used update to be attempted")
 	}
 }
+
+func TestCreateAccessTokenInvalidScope(t *testing.T) {
+	mock := &mockAccessTokenRepository{}
+	service := NewAccessTokenService(mock)
+
+	_, err := service.Create(
+		context.Background(),
+		pgtype.UUID{
+			Bytes: [16]byte{1},
+			Valid: true,
+		},
+		"GitHub Integration",
+		[]string{"admin:delete"},
+		nil,
+	)
+
+	if !errors.Is(err, ErrInvalidAccessTokenScope) {
+		t.Fatalf("expected ErrInvalidAccessTokenScope, got %v", err)
+	}
+
+	if mock.createArg.Name != "" {
+		t.Fatal("expected database not to receive an invalid token")
+	}
+}
+
+func TestCreateAccessTokenDuplicateScopes(t *testing.T) {
+	mock := &mockAccessTokenRepository{}
+	service := NewAccessTokenService(mock)
+
+	_, err := service.Create(
+		context.Background(),
+		pgtype.UUID{
+			Bytes: [16]byte{1},
+			Valid: true,
+		},
+		"GitHub Integration",
+		[]string{"applications:read", "applications:read"},
+		nil,
+	)
+
+	if !errors.Is(err, ErrInvalidAccessTokenScope) {
+		t.Fatalf("expected ErrInvalidAccessTokenScope, got %v", err)
+	}
+
+	if mock.createArg.Name != "" {
+		t.Fatal("expected database not to receive duplicate scopes")
+	}
+}

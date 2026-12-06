@@ -87,7 +87,9 @@ func main() {
 			return auth.AccessTokenMiddleware(accessTokenService, next)
 		})
 
-		r.Get("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("profile:read", next)
+		}).Get("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 			userID, ok := auth.UserIDFromContext(r.Context())
 			if !ok {
 				http.Error(w, "authentication context missing", http.StatusInternalServerError)
