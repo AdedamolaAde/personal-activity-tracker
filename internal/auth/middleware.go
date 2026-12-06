@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -41,6 +42,48 @@ func AuthMiddleware(
 			ctx,
 			sessionIDContextKey,
 			session.ID,
+		)
+
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func AccessTokenMiddleware(
+	accessTokenService *AccessTokenService,
+	next http.Handler,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeader := r.Header.Get("Authorization")
+
+		if authHeader == "" {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+
+		const bearerPrefix = "Bearer "
+
+		if !strings.HasPrefix(authHeader, bearerPrefix) {
+			writeError(w, http.StatusUnauthorized, "invalid authorization format")
+			return
+		}
+
+		token := strings.TrimSpace(strings.TrimPrefix(authHeader, bearerPrefix))
+
+		if token == "" {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+
+		accessToken, err := accessTokenService.Validate(r.Context(), token)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "invalid or expired access token")
+			return
+		}
+
+		ctx := context.WithValue(
+			r.Context(),
+			userIDContextKey,
+			accessToken.UserID.String(),
 		)
 
 		next.ServeHTTP(w, r.WithContext(ctx))

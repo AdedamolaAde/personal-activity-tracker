@@ -958,3 +958,493 @@ func TestRevokeSessionHandlerNotFound(t *testing.T) {
 			recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestCreateAccessTokenHandlerSuccess(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	sessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	tokenID := pgtype.UUID{
+		Bytes: [16]byte{3},
+		Valid: true,
+	}
+
+	now := time.Now().UTC()
+
+	repo := &mockAccessTokenRepository{
+		createdToken: generateddb.AccessToken{
+			ID:        tokenID,
+			UserID:    userID,
+			Name:      "GitHub Integration",
+			Scopes:    []string{"applications:read"},
+			CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+		},
+	}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(repo),
+		false,
+	)
+
+	body := `{
+		"name": "GitHub Integration",
+		"scopes": ["applications:read"]
+	}`
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/tokens",
+		strings.NewReader(body),
+	)
+
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+
+	handler.CreateAccessToken(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s",
+			recorder.Code, recorder.Body.String())
+	}
+
+	if recorder.Header().Get("Content-Type") != "application/json" {
+		t.Fatal("expected application/json content type")
+	}
+
+	var response createdAccessTokenResponse
+
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	if response.ID != tokenID.String() {
+		t.Errorf("unexpected token ID: %s", response.ID)
+	}
+
+	if response.Name != "GitHub Integration" {
+		t.Errorf("unexpected token name: %s", response.Name)
+	}
+
+	if response.Token == "" {
+		t.Error("expected the response to contain the raw access token")
+	}
+
+	if len(response.Scopes) != 1 || response.Scopes[0] != "applications:read" {
+		t.Errorf("unexpected scopes: %v", response.Scopes)
+	}
+
+	if repo.createArg.UserID != userID {
+		t.Error("expected token to belong to the authenticated user")
+	}
+
+	if repo.createArg.TokenHash == "" {
+		t.Error("expected a token hash to be stored")
+	}
+
+	if repo.createArg.TokenHash == response.Token {
+		t.Error("raw access token must not be stored in the database")
+	}
+
+	expectedHash, err := HashAccessToken(response.Token)
+	if err != nil {
+		t.Fatalf("hash response token: %v", err)
+	}
+
+	if repo.createArg.TokenHash != expectedHash {
+		t.Error("stored token hash does not match the returned token")
+	}
+}
+
+func TestCreateAccessTokenHandlerInvalidJSON(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(&mockAccessTokenRepository{}),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/tokens",
+		strings.NewReader(`{"name": "GitHub Integration",`),
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+	handler.CreateAccessToken(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusBadRequest,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
+func TestCreateAccessTokenHandlerMissingName(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(&mockAccessTokenRepository{}),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/tokens",
+		strings.NewReader(`{"scopes": ["applications:read"]}`),
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+	handler.CreateAccessToken(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusBadRequest,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
+func TestCreateAccessTokenHandlerUnknownField(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(&mockAccessTokenRepository{}),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/tokens",
+		strings.NewReader(`{
+			"name": "GitHub Integration",
+			"scopes": ["applications:read"],
+			"unexpected_field": true
+		}`),
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+	handler.CreateAccessToken(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusBadRequest,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
+func TestCreateAccessTokenHandlerServiceError(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+
+	repo := &mockAccessTokenRepository{
+		createErr: errors.New("database error"),
+	}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(repo),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/tokens",
+		strings.NewReader(`{"name": "GitHub Integration"}`),
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+	handler.CreateAccessToken(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusInternalServerError,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
+func TestListAccessTokensHandlerSuccess(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	tokenID := pgtype.UUID{Bytes: [16]byte{3}, Valid: true}
+	now := time.Now().UTC()
+
+	repo := &mockAccessTokenRepository{
+		listedTokens: []generateddb.ListAccessTokensForUserRow{
+			{
+				ID:        tokenID,
+				Name:      "GitHub Integration",
+				Scopes:    []string{"applications:read"},
+				CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+			},
+		},
+	}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(repo),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/auth/tokens",
+		nil,
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+	handler.ListAccessTokens(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusOK,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+
+	var response []accessTokenResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+
+	if len(response) != 1 {
+		t.Fatalf("expected 1 token, got %d", len(response))
+	}
+
+	if response[0].ID != tokenID.String() {
+		t.Errorf("expected token ID %s, got %s", tokenID.String(), response[0].ID)
+	}
+
+	if response[0].Name != "GitHub Integration" {
+		t.Errorf("expected token name GitHub Integration, got %s", response[0].Name)
+	}
+
+	if len(response[0].Scopes) != 1 || response[0].Scopes[0] != "applications:read" {
+		t.Errorf("unexpected scopes: %v", response[0].Scopes)
+	}
+
+	if repo.listUserID != userID {
+		t.Errorf("expected user ID %v, got %v", userID, repo.listUserID)
+	}
+}
+
+func TestListAccessTokensHandlerServiceError(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+
+	repo := &mockAccessTokenRepository{
+		listErr: errors.New("database error"),
+	}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(repo),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/auth/tokens",
+		nil,
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+	handler.ListAccessTokens(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusInternalServerError,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
+func TestRevokeAccessTokenHandlerSuccess(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	tokenID := pgtype.UUID{Bytes: [16]byte{3}, Valid: true}
+
+	repo := &mockAccessTokenRepository{
+		revokeRowsAffected: 1,
+	}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(repo),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/auth/tokens/"+tokenID.String(),
+		nil,
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	router := chi.NewRouter()
+	router.Delete("/api/v1/auth/tokens/{tokenID}", handler.RevokeAccessToken)
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusNoContent,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+
+	if repo.revokeArg.ID != tokenID {
+		t.Errorf("expected token ID %v, got %v", tokenID, repo.revokeArg.ID)
+	}
+
+	if repo.revokeArg.UserID != userID {
+		t.Errorf("expected user ID %v, got %v", userID, repo.revokeArg.UserID)
+	}
+}
+
+func TestRevokeAccessTokenHandlerInvalidUUID(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(&mockAccessTokenRepository{}),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/auth/tokens/invalid-uuid",
+		nil,
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	router := chi.NewRouter()
+	router.Delete("/api/v1/auth/tokens/{tokenID}", handler.RevokeAccessToken)
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusBadRequest,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
+func TestRevokeAccessTokenHandlerNotFound(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	tokenID := pgtype.UUID{Bytes: [16]byte{3}, Valid: true}
+
+	repo := &mockAccessTokenRepository{
+		revokeRowsAffected: 0,
+	}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(repo),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/auth/tokens/"+tokenID.String(),
+		nil,
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	router := chi.NewRouter()
+	router.Delete("/api/v1/auth/tokens/{tokenID}", handler.RevokeAccessToken)
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusNotFound,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
+func TestRevokeAccessTokenHandlerServiceError(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	tokenID := pgtype.UUID{Bytes: [16]byte{3}, Valid: true}
+
+	repo := &mockAccessTokenRepository{
+		revokeErr: errors.New("database error"),
+	}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(repo),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/auth/tokens/"+tokenID.String(),
+		nil,
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	router := chi.NewRouter()
+	router.Delete("/api/v1/auth/tokens/{tokenID}", handler.RevokeAccessToken)
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusInternalServerError,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
