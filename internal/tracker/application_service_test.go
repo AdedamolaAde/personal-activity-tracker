@@ -1,0 +1,219 @@
+package tracker
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+func TestApplicationCreateSuccess(t *testing.T) {
+	var received generateddb.CreateApplicationParams
+
+	repo := &applicationRepoMock{
+		createFn: func(_ context.Context, p generateddb.CreateApplicationParams) (generateddb.Application, error) {
+			received = p
+			return generateddb.Application{RoleTitle: p.RoleTitle}, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+	result, err := service.Create(context.Background(), pgtype.UUID{Valid: true}, CreateApplicationInput{
+		RoleTitle: "  Backend Engineer  ",
+		WorkMode:  stringPtr(" remote "),
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if result.RoleTitle != "Backend Engineer" {
+		t.Fatalf("unexpected role title: %q", result.RoleTitle)
+	}
+	if received.RoleTitle != "Backend Engineer" {
+		t.Fatalf("expected trimmed role title, got %q", received.RoleTitle)
+	}
+	if received.WorkMode == nil || *received.WorkMode != "remote" {
+		t.Fatalf("expected normalized work mode, got %v", received.WorkMode)
+	}
+}
+
+func TestApplicationCreateInvalidInput(t *testing.T) {
+	called := false
+	repo := &applicationRepoMock{
+		createFn: func(context.Context, generateddb.CreateApplicationParams) (generateddb.Application, error) {
+			called = true
+			return generateddb.Application{}, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+	_, err := service.Create(context.Background(), pgtype.UUID{}, CreateApplicationInput{
+		RoleTitle: " ",
+	})
+
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput, got %v", err)
+	}
+	if called {
+		t.Fatal("repository should not be called for invalid input")
+	}
+}
+
+func TestApplicationGetNotFound(t *testing.T) {
+	repo := &applicationRepoMock{
+		getFn: func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{}, pgx.ErrNoRows
+		},
+	}
+
+	service := NewApplicationService(repo)
+	_, err := service.Get(context.Background(), pgtype.UUID{}, pgtype.UUID{})
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+func TestApplicationListDefaultsPageLimit(t *testing.T) {
+	var received generateddb.ListApplicationsParams
+
+	repo := &applicationRepoMock{
+		listFn: func(_ context.Context, p generateddb.ListApplicationsParams) ([]generateddb.Application, error) {
+			received = p
+			return []generateddb.Application{}, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+	_, err := service.List(context.Background(), pgtype.UUID{}, ListApplicationsInput{})
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if received.PageLimit != 20 {
+		t.Fatalf("expected default limit 20, got %d", received.PageLimit)
+	}
+}
+
+func TestApplicationUpdateNormalizesMetadataAndTags(t *testing.T) {
+	var received generateddb.UpdateApplicationParams
+
+	repo := &applicationRepoMock{
+		updateFn: func(_ context.Context, p generateddb.UpdateApplicationParams) (generateddb.Application, error) {
+			received = p
+			return generateddb.Application{RoleTitle: p.RoleTitle}, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateApplicationInput{
+		RoleTitle: "Backend Engineer",
+		Status:    "applied",
+		Priority:  "medium",
+		Version:   1,
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if string(received.Metadata) != "{}" {
+		t.Fatalf("expected default JSON object, got %s", received.Metadata)
+	}
+	if received.Tags == nil {
+		t.Fatal("expected non-nil tags slice")
+	}
+}
+
+func TestApplicationUpdateRejectsInvalidMetadataBeforeRepositoryCall(t *testing.T) {
+	called := false
+	repo := &applicationRepoMock{
+		updateFn: func(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error) {
+			called = true
+			return generateddb.Application{}, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateApplicationInput{
+		RoleTitle: "Backend Engineer",
+		Status:    "applied",
+		Priority:  "medium",
+		Metadata:  []byte("{invalid"),
+		Version:   1,
+	})
+
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput, got %v", err)
+	}
+	if called {
+		t.Fatal("repository should not be called for invalid metadata")
+	}
+}
+
+func TestApplicationUpdateVersionConflict(t *testing.T) {
+	repo := &applicationRepoMock{
+		updateFn: func(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error) {
+			return generateddb.Application{}, pgx.ErrNoRows
+		},
+		getFn: func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{RoleTitle: "Existing role"}, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateApplicationInput{
+		RoleTitle: "Backend Engineer",
+		Status:    "applied",
+		Priority:  "medium",
+		Version:   1,
+	})
+
+	if !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("expected ErrVersionConflict, got %v", err)
+	}
+}
+
+func TestApplicationUpdateMissingRecord(t *testing.T) {
+	repo := &applicationRepoMock{
+		updateFn: func(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error) {
+			return generateddb.Application{}, pgx.ErrNoRows
+		},
+		getFn: func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{}, pgx.ErrNoRows
+		},
+	}
+
+	service := NewApplicationService(repo)
+	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateApplicationInput{
+		RoleTitle: "Backend Engineer",
+		Status:    "applied",
+		Priority:  "medium",
+		Version:   1,
+	})
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+func TestApplicationArchiveNotFound(t *testing.T) {
+	repo := &applicationRepoMock{
+		archiveFn: func(context.Context, generateddb.ArchiveApplicationParams) (int64, error) {
+			return 0, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+	err := service.Archive(context.Background(), pgtype.UUID{}, pgtype.UUID{})
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+func stringPtr(value string) *string {
+	return &value
+}

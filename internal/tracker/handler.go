@@ -1,0 +1,1016 @@
+package tracker
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
+	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+// Handler exposes the tracker HTTP API.
+type Handler struct {
+	applications *ApplicationService
+	tasks        *TaskService
+	activities   *ActivityService
+}
+
+func NewHandler(
+	applications *ApplicationService,
+	tasks *TaskService,
+	activities *ActivityService,
+) *Handler {
+	return &Handler{
+		applications: applications,
+		tasks:        tasks,
+		activities:   activities,
+	}
+}
+
+type apiError struct {
+	Error string `json:"error"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeAPIError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, apiError{Error: message})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(destination); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid request body")
+		return false
+	}
+
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writeAPIError(w, http.StatusBadRequest, "request must contain one JSON object")
+		return false
+	}
+
+	return true
+}
+
+func userIDFromRequest(r *http.Request) (pgtype.UUID, error) {
+	userIDString, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		return pgtype.UUID{}, errors.New("authentication context missing")
+	}
+
+	var userID pgtype.UUID
+	if err := userID.Scan(userIDString); err != nil || !userID.Valid {
+		return pgtype.UUID{}, errors.New("invalid authentication context")
+	}
+
+	return userID, nil
+}
+
+func parseUUID(value string) (pgtype.UUID, error) {
+	var id pgtype.UUID
+
+	if err := id.Scan(value); err != nil || !id.Valid {
+		return pgtype.UUID{}, errors.New("invalid UUID")
+	}
+
+	return id, nil
+}
+
+func parseOptionalUUID(value string) (pgtype.UUID, error) {
+	if strings.TrimSpace(value) == "" {
+		return pgtype.UUID{}, nil
+	}
+
+	return parseUUID(value)
+}
+
+func parseTime(value string) (pgtype.Timestamptz, error) {
+	if strings.TrimSpace(value) == "" {
+		return pgtype.Timestamptz{}, nil
+	}
+
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return pgtype.Timestamptz{}, err
+	}
+
+	return pgtype.Timestamptz{
+		Time:  parsed,
+		Valid: true,
+	}, nil
+}
+
+func parsePagination(r *http.Request) (int32, int32, error) {
+	query := r.URL.Query()
+
+	var limit int64
+	var offset int64
+
+	var err error
+
+	if value := query.Get("limit"); value != "" {
+		limit, err = strconv.ParseInt(value, 10, 32)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+
+	if value := query.Get("offset"); value != "" {
+		offset, err = strconv.ParseInt(value, 10, 32)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+
+	if limit < 0 || offset < 0 {
+		return 0, 0, errors.New("pagination values cannot be negative")
+	}
+
+	return int32(limit), int32(offset), nil
+}
+
+func respondServiceError(w http.ResponseWriter, err error, operation string) {
+	switch {
+	case errors.Is(err, ErrInvalidInput):
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+
+	case errors.Is(err, ErrNotFound):
+		writeAPIError(w, http.StatusNotFound, "record not found")
+
+	case errors.Is(err, ErrVersionConflict):
+		writeAPIError(w, http.StatusConflict, "record was modified by another request")
+
+	default:
+		writeAPIError(w, http.StatusInternalServerError, operation+" failed")
+	}
+}
+
+func nullableTime(value pgtype.Timestamptz) *time.Time {
+	if !value.Valid {
+		return nil
+	}
+
+	result := value.Time
+	return &result
+}
+
+func nullableUUID(value pgtype.UUID) *string {
+	if !value.Valid {
+		return nil
+	}
+
+	result := value.String()
+	return &result
+}
+
+func uuidString(value pgtype.UUID) string {
+	if !value.Valid {
+		return ""
+	}
+
+	return value.String()
+}
+
+// -----------------------------------------------------------------------------
+// Application request and response structures
+// -----------------------------------------------------------------------------
+
+type createApplicationRequest struct {
+	CompanyID      string          `json:"company_id"`
+	RoleTitle      string          `json:"role_title"`
+	EmploymentType *string         `json:"employment_type"`
+	WorkMode       *string         `json:"work_mode"`
+	Location       *string         `json:"location"`
+	JobURL         *string         `json:"job_url"`
+	Source         *string         `json:"source"`
+	Status         *string         `json:"status"`
+	Priority       *string         `json:"priority"`
+	DeadlineAt     *time.Time      `json:"deadline_at"`
+	AppliedAt      *time.Time      `json:"applied_at"`
+	NextFollowUpAt *time.Time      `json:"next_follow_up_at"`
+	ContactName    *string         `json:"contact_name"`
+	ContactEmail   *string         `json:"contact_email"`
+	Notes          *string         `json:"notes"`
+	Tags           []string        `json:"tags"`
+	Metadata       json.RawMessage `json:"metadata"`
+}
+
+type updateApplicationRequest struct {
+	CompanyID      string          `json:"company_id"`
+	RoleTitle      string          `json:"role_title"`
+	EmploymentType *string         `json:"employment_type"`
+	WorkMode       *string         `json:"work_mode"`
+	Location       *string         `json:"location"`
+	JobURL         *string         `json:"job_url"`
+	Source         *string         `json:"source"`
+	Status         string          `json:"status"`
+	Priority       string          `json:"priority"`
+	DeadlineAt     *time.Time      `json:"deadline_at"`
+	AppliedAt      *time.Time      `json:"applied_at"`
+	NextFollowUpAt *time.Time      `json:"next_follow_up_at"`
+	ContactName    *string         `json:"contact_name"`
+	ContactEmail   *string         `json:"contact_email"`
+	Notes          string          `json:"notes"`
+	Tags           []string        `json:"tags"`
+	Metadata       json.RawMessage `json:"metadata"`
+	Version        int32           `json:"version"`
+}
+
+type applicationResponse struct {
+	ID             string          `json:"id"`
+	CompanyID      *string         `json:"company_id"`
+	RoleTitle      string          `json:"role_title"`
+	EmploymentType *string         `json:"employment_type"`
+	WorkMode       *string         `json:"work_mode"`
+	Location       *string         `json:"location"`
+	JobURL         *string         `json:"job_url"`
+	Source         *string         `json:"source"`
+	Status         string          `json:"status"`
+	Priority       string          `json:"priority"`
+	DateSaved      *time.Time      `json:"date_saved"`
+	DeadlineAt     *time.Time      `json:"deadline_at"`
+	AppliedAt      *time.Time      `json:"applied_at"`
+	NextFollowUpAt *time.Time      `json:"next_follow_up_at"`
+	ContactName    *string         `json:"contact_name"`
+	ContactEmail   *string         `json:"contact_email"`
+	Notes          string          `json:"notes"`
+	Tags           []string        `json:"tags"`
+	Metadata       json.RawMessage `json:"metadata"`
+	Version        int32           `json:"version"`
+	CreatedAt      *time.Time      `json:"created_at"`
+	UpdatedAt      *time.Time      `json:"updated_at"`
+	ArchivedAt     *time.Time      `json:"archived_at"`
+}
+
+func applicationDTO(value generateddb.Application) applicationResponse {
+	metadata := json.RawMessage(value.Metadata)
+	if len(metadata) == 0 {
+		metadata = json.RawMessage("{}")
+	}
+
+	tags := value.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+
+	return applicationResponse{
+		ID:             uuidString(value.ID),
+		CompanyID:      nullableUUID(value.CompanyID),
+		RoleTitle:      value.RoleTitle,
+		EmploymentType: value.EmploymentType,
+		WorkMode:       value.WorkMode,
+		Location:       value.Location,
+		JobURL:         value.JobUrl,
+		Source:         value.Source,
+		Status:         value.Status,
+		Priority:       value.Priority,
+		DateSaved:      nullableTime(value.DateSaved),
+		DeadlineAt:     nullableTime(value.DeadlineAt),
+		AppliedAt:      nullableTime(value.AppliedAt),
+		NextFollowUpAt: nullableTime(value.NextFollowUpAt),
+		ContactName:    value.ContactName,
+		ContactEmail:   value.ContactEmail,
+		Notes:          value.Notes,
+		Tags:           tags,
+		Metadata:       metadata,
+		Version:        value.Version,
+		CreatedAt:      nullableTime(value.CreatedAt),
+		UpdatedAt:      nullableTime(value.UpdatedAt),
+		ArchivedAt:     nullableTime(value.ArchivedAt),
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Application handlers
+// -----------------------------------------------------------------------------
+
+func (h *Handler) CreateApplication(w http.ResponseWriter, r *http.Request) {
+	var request createApplicationRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+
+	companyID, err := parseOptionalUUID(request.CompanyID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid company_id")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var deadline, applied, followUp pgtype.Timestamptz
+	if request.DeadlineAt != nil {
+		deadline = pgtype.Timestamptz{Time: *request.DeadlineAt, Valid: true}
+	}
+	if request.AppliedAt != nil {
+		applied = pgtype.Timestamptz{Time: *request.AppliedAt, Valid: true}
+	}
+	if request.NextFollowUpAt != nil {
+		followUp = pgtype.Timestamptz{Time: *request.NextFollowUpAt, Valid: true}
+	}
+
+	result, err := h.applications.Create(r.Context(), userID, CreateApplicationInput{
+		CompanyID:      companyID,
+		RoleTitle:      request.RoleTitle,
+		EmploymentType: request.EmploymentType,
+		WorkMode:       request.WorkMode,
+		Location:       request.Location,
+		JobURL:         request.JobURL,
+		Source:         request.Source,
+		Status:         request.Status,
+		Priority:       request.Priority,
+		DeadlineAt:     deadline,
+		AppliedAt:      applied,
+		NextFollowUpAt: followUp,
+		ContactName:    request.ContactName,
+		ContactEmail:   request.ContactEmail,
+		Notes:          request.Notes,
+		Tags:           request.Tags,
+		Metadata:       request.Metadata,
+	})
+	if err != nil {
+		respondServiceError(w, err, "create application")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, applicationDTO(result))
+}
+
+func (h *Handler) ListApplications(w http.ResponseWriter, r *http.Request) {
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	query := r.URL.Query()
+
+	companyID, err := parseOptionalUUID(query.Get("company_id"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid company_id")
+		return
+	}
+
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid pagination parameters")
+		return
+	}
+
+	deadlineFrom, err := parseTime(query.Get("deadline_from"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid deadline_from")
+		return
+	}
+
+	deadlineTo, err := parseTime(query.Get("deadline_to"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid deadline_to")
+		return
+	}
+
+	results, err := h.applications.List(r.Context(), userID, ListApplicationsInput{
+		Status:       stringPointer(query.Get("status")),
+		Priority:     stringPointer(query.Get("priority")),
+		CompanyID:    companyID,
+		DeadlineFrom: deadlineFrom,
+		DeadlineTo:   deadlineTo,
+		SearchQuery:  stringPointer(query.Get("search")),
+		PageLimit:    limit,
+		PageOffset:   offset,
+	})
+	if err != nil {
+		respondServiceError(w, err, "list applications")
+		return
+	}
+
+	response := make([]applicationResponse, 0, len(results))
+	for _, item := range results {
+		response = append(response, applicationDTO(item))
+	}
+
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) GetApplication(w http.ResponseWriter, r *http.Request) {
+	h.getApplication(w, r)
+}
+
+func (h *Handler) getApplication(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "applicationID"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid application ID")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	result, err := h.applications.Get(r.Context(), id, userID)
+	if err != nil {
+		respondServiceError(w, err, "get application")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, applicationDTO(result))
+}
+
+func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "applicationID"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid application ID")
+		return
+	}
+
+	var request updateApplicationRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+
+	companyID, err := parseOptionalUUID(request.CompanyID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid company_id")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var deadline, applied, followUp pgtype.Timestamptz
+	if request.DeadlineAt != nil {
+		deadline = pgtype.Timestamptz{Time: *request.DeadlineAt, Valid: true}
+	}
+	if request.AppliedAt != nil {
+		applied = pgtype.Timestamptz{Time: *request.AppliedAt, Valid: true}
+	}
+	if request.NextFollowUpAt != nil {
+		followUp = pgtype.Timestamptz{Time: *request.NextFollowUpAt, Valid: true}
+	}
+
+	result, err := h.applications.Update(r.Context(), id, userID, UpdateApplicationInput{
+		CompanyID:      companyID,
+		RoleTitle:      request.RoleTitle,
+		EmploymentType: request.EmploymentType,
+		WorkMode:       request.WorkMode,
+		Location:       request.Location,
+		JobURL:         request.JobURL,
+		Source:         request.Source,
+		Status:         request.Status,
+		Priority:       request.Priority,
+		DeadlineAt:     deadline,
+		AppliedAt:      applied,
+		NextFollowUpAt: followUp,
+		ContactName:    request.ContactName,
+		ContactEmail:   request.ContactEmail,
+		Notes:          request.Notes,
+		Tags:           request.Tags,
+		Metadata:       request.Metadata,
+		Version:        request.Version,
+	})
+	if err != nil {
+		respondServiceError(w, err, "update application")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, applicationDTO(result))
+}
+
+func (h *Handler) ArchiveApplication(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "applicationID"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid application ID")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	if err := h.applications.Archive(r.Context(), id, userID); err != nil {
+		respondServiceError(w, err, "archive application")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// -----------------------------------------------------------------------------
+// Task request and response structures
+// -----------------------------------------------------------------------------
+
+type createTaskRequest struct {
+	ProjectID     string     `json:"project_id"`
+	ApplicationID string     `json:"application_id"`
+	Title         string     `json:"title"`
+	Description   *string    `json:"description"`
+	Status        *string    `json:"status"`
+	Priority      *string    `json:"priority"`
+	DueAt         *time.Time `json:"due_at"`
+}
+
+type updateTaskRequest struct {
+	ProjectID     string     `json:"project_id"`
+	ApplicationID string     `json:"application_id"`
+	Title         string     `json:"title"`
+	Description   string     `json:"description"`
+	Status        string     `json:"status"`
+	Priority      string     `json:"priority"`
+	DueAt         *time.Time `json:"due_at"`
+	StartedAt     *time.Time `json:"started_at"`
+	CompletedAt   *time.Time `json:"completed_at"`
+	Version       int32      `json:"version"`
+}
+
+type taskResponse struct {
+	ID            string     `json:"id"`
+	ProjectID     *string    `json:"project_id"`
+	ApplicationID *string    `json:"application_id"`
+	Title         string     `json:"title"`
+	Description   string     `json:"description"`
+	Status        string     `json:"status"`
+	Priority      string     `json:"priority"`
+	DueAt         *time.Time `json:"due_at"`
+	StartedAt     *time.Time `json:"started_at"`
+	CompletedAt   *time.Time `json:"completed_at"`
+	Version       int32      `json:"version"`
+	CreatedAt     *time.Time `json:"created_at"`
+	UpdatedAt     *time.Time `json:"updated_at"`
+	ArchivedAt    *time.Time `json:"archived_at"`
+}
+
+func taskDTO(value generateddb.Task) taskResponse {
+	return taskResponse{
+		ID:            uuidString(value.ID),
+		ProjectID:     nullableUUID(value.ProjectID),
+		ApplicationID: nullableUUID(value.ApplicationID),
+		Title:         value.Title,
+		Description:   value.Description,
+		Status:        value.Status,
+		Priority:      value.Priority,
+		DueAt:         nullableTime(value.DueAt),
+		StartedAt:     nullableTime(value.StartedAt),
+		CompletedAt:   nullableTime(value.CompletedAt),
+		Version:       value.Version,
+		CreatedAt:     nullableTime(value.CreatedAt),
+		UpdatedAt:     nullableTime(value.UpdatedAt),
+		ArchivedAt:    nullableTime(value.ArchivedAt),
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Task handlers
+// -----------------------------------------------------------------------------
+
+func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
+	var request createTaskRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+
+	projectID, err := parseOptionalUUID(request.ProjectID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid project_id")
+		return
+	}
+
+	applicationID, err := parseOptionalUUID(request.ApplicationID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var dueAt pgtype.Timestamptz
+	if request.DueAt != nil {
+		dueAt = pgtype.Timestamptz{Time: *request.DueAt, Valid: true}
+	}
+
+	result, err := h.tasks.Create(r.Context(), userID, CreateTaskInput{
+		ProjectID:     projectID,
+		ApplicationID: applicationID,
+		Title:         request.Title,
+		Description:   request.Description,
+		Status:        request.Status,
+		Priority:      request.Priority,
+		DueAt:         dueAt,
+	})
+	if err != nil {
+		respondServiceError(w, err, "create task")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, taskDTO(result))
+}
+
+func (h *Handler) ListTasks(w http.ResponseWriter, r *http.Request) {
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	query := r.URL.Query()
+
+	projectID, err := parseOptionalUUID(query.Get("project_id"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid project_id")
+		return
+	}
+
+	applicationID, err := parseOptionalUUID(query.Get("application_id"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		return
+	}
+
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid pagination parameters")
+		return
+	}
+
+	dueFrom, err := parseTime(query.Get("due_from"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid due_from")
+		return
+	}
+
+	dueTo, err := parseTime(query.Get("due_to"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid due_to")
+		return
+	}
+
+	results, err := h.tasks.List(r.Context(), userID, ListTasksInput{
+		Status:        stringPointer(query.Get("status")),
+		Priority:      stringPointer(query.Get("priority")),
+		ProjectID:     projectID,
+		ApplicationID: applicationID,
+		DueFrom:       dueFrom,
+		DueTo:         dueTo,
+		PageLimit:     limit,
+		PageOffset:    offset,
+	})
+	if err != nil {
+		respondServiceError(w, err, "list tasks")
+		return
+	}
+
+	response := make([]taskResponse, 0, len(results))
+	for _, item := range results {
+		response = append(response, taskDTO(item))
+	}
+
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) GetTask(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "taskID"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid task ID")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	result, err := h.tasks.Get(r.Context(), id, userID)
+	if err != nil {
+		respondServiceError(w, err, "get task")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, taskDTO(result))
+}
+
+func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "taskID"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid task ID")
+		return
+	}
+
+	var request updateTaskRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+
+	projectID, err := parseOptionalUUID(request.ProjectID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid project_id")
+		return
+	}
+
+	applicationID, err := parseOptionalUUID(request.ApplicationID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var dueAt, startedAt, completedAt pgtype.Timestamptz
+	if request.DueAt != nil {
+		dueAt = pgtype.Timestamptz{Time: *request.DueAt, Valid: true}
+	}
+	if request.StartedAt != nil {
+		startedAt = pgtype.Timestamptz{Time: *request.StartedAt, Valid: true}
+	}
+	if request.CompletedAt != nil {
+		completedAt = pgtype.Timestamptz{Time: *request.CompletedAt, Valid: true}
+	}
+
+	result, err := h.tasks.Update(r.Context(), id, userID, UpdateTaskInput{
+		ProjectID:     projectID,
+		ApplicationID: applicationID,
+		Title:         request.Title,
+		Description:   request.Description,
+		Status:        request.Status,
+		Priority:      request.Priority,
+		DueAt:         dueAt,
+		StartedAt:     startedAt,
+		CompletedAt:   completedAt,
+		Version:       request.Version,
+	})
+	if err != nil {
+		respondServiceError(w, err, "update task")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, taskDTO(result))
+}
+
+func (h *Handler) ArchiveTask(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "taskID"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid task ID")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	if err := h.tasks.Archive(r.Context(), id, userID); err != nil {
+		respondServiceError(w, err, "archive task")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// -----------------------------------------------------------------------------
+// Activity request and response structures
+// -----------------------------------------------------------------------------
+
+type createActivityRequest struct {
+	ApplicationID   string     `json:"application_id"`
+	CompanyID       string     `json:"company_id"`
+	ProjectID       string     `json:"project_id"`
+	TaskID          string     `json:"task_id"`
+	Title           string     `json:"title"`
+	Description     *string    `json:"description"`
+	ActivityType    *string    `json:"activity_type"`
+	DurationMinutes *int32     `json:"duration_minutes"`
+	Source          *string    `json:"source"`
+	OccurredAt      *time.Time `json:"occurred_at"`
+	Tags            []string   `json:"tags"`
+}
+
+type activityResponse struct {
+	ID              string     `json:"id"`
+	ApplicationID   *string    `json:"application_id"`
+	CompanyID       *string    `json:"company_id"`
+	ProjectID       *string    `json:"project_id"`
+	TaskID          *string    `json:"task_id"`
+	Title           string     `json:"title"`
+	Description     *string    `json:"description"`
+	ActivityType    string     `json:"activity_type"`
+	DurationMinutes *int32     `json:"duration_minutes"`
+	Source          string     `json:"source"`
+	OccurredAt      *time.Time `json:"occurred_at"`
+	CreatedAt       *time.Time `json:"created_at"`
+	Tags            []string   `json:"tags"`
+}
+
+func activityDTO(value generateddb.Activity) activityResponse {
+	tags := value.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+
+	return activityResponse{
+		ID:              uuidString(value.ID),
+		ApplicationID:   nullableUUID(value.ApplicationID),
+		CompanyID:       nullableUUID(value.CompanyID),
+		ProjectID:       nullableUUID(value.ProjectID),
+		TaskID:          nullableUUID(value.TaskID),
+		Title:           value.Title,
+		Description:     value.Description,
+		ActivityType:    value.ActivityType,
+		DurationMinutes: value.DurationMinutes,
+		Source:          value.Source,
+		OccurredAt:      nullableTime(value.OccurredAt),
+		CreatedAt:       nullableTime(value.CreatedAt),
+		Tags:            tags,
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Activity handlers
+// -----------------------------------------------------------------------------
+
+func (h *Handler) CreateActivity(w http.ResponseWriter, r *http.Request) {
+	var request createActivityRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+
+	applicationID, err := parseOptionalUUID(request.ApplicationID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		return
+	}
+
+	companyID, err := parseOptionalUUID(request.CompanyID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid company_id")
+		return
+	}
+
+	projectID, err := parseOptionalUUID(request.ProjectID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid project_id")
+		return
+	}
+
+	taskID, err := parseOptionalUUID(request.TaskID)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid task_id")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var occurredAt pgtype.Timestamptz
+	if request.OccurredAt != nil {
+		occurredAt = pgtype.Timestamptz{Time: *request.OccurredAt, Valid: true}
+	}
+
+	result, err := h.activities.Create(r.Context(), userID, CreateActivityInput{
+		ApplicationID:   applicationID,
+		CompanyID:       companyID,
+		ProjectID:       projectID,
+		TaskID:          taskID,
+		Title:           request.Title,
+		Description:     request.Description,
+		ActivityType:    request.ActivityType,
+		DurationMinutes: request.DurationMinutes,
+		Source:          request.Source,
+		OccurredAt:      occurredAt,
+		Tags:            request.Tags,
+	})
+	if err != nil {
+		respondServiceError(w, err, "create activity")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, activityDTO(result))
+}
+
+func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	query := r.URL.Query()
+
+	applicationID, err := parseOptionalUUID(query.Get("application_id"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		return
+	}
+
+	taskID, err := parseOptionalUUID(query.Get("task_id"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid task_id")
+		return
+	}
+
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid pagination parameters")
+		return
+	}
+
+	occurredFrom, err := parseTime(query.Get("occurred_from"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid occurred_from")
+		return
+	}
+
+	occurredTo, err := parseTime(query.Get("occurred_to"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid occurred_to")
+		return
+	}
+
+	results, err := h.activities.List(r.Context(), userID, ListActivitiesInput{
+		ActivityType:  stringPointer(query.Get("activity_type")),
+		Source:        stringPointer(query.Get("source")),
+		ApplicationID: applicationID,
+		TaskID:        taskID,
+		OccurredFrom:  occurredFrom,
+		OccurredTo:    occurredTo,
+		PageLimit:     limit,
+		PageOffset:    offset,
+	})
+	if err != nil {
+		respondServiceError(w, err, "list activities")
+		return
+	}
+
+	response := make([]activityResponse, 0, len(results))
+	for _, item := range results {
+		response = append(response, activityDTO(item))
+	}
+
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "activityID"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid activity ID")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	result, err := h.activities.Get(r.Context(), id, userID)
+	if err != nil {
+		respondServiceError(w, err, "get activity")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, activityDTO(result))
+}
+
+func stringPointer(value string) *string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+
+	return &value
+}

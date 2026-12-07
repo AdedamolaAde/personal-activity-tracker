@@ -102,8 +102,30 @@ func AccessTokenMiddleware(
 	})
 }
 
+func AuthOrAccessTokenMiddleware(
+	sessionService *SessionService,
+	accessTokenService *AccessTokenService,
+	next http.Handler,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			AccessTokenMiddleware(accessTokenService, next).ServeHTTP(w, r)
+			return
+		}
+
+		AuthMiddleware(sessionService, next).ServeHTTP(w, r)
+	})
+}
+
 func RequireScope(requiredScope string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Session-authenticated users have full tracker access.
+		if _, ok := SessionIDFromContext(r.Context()); ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// PAT requests must have the required scope.
 		scopes, ok := ScopesFromContext(r.Context())
 		if !ok {
 			writeError(w, http.StatusForbidden, "insufficient permissions")

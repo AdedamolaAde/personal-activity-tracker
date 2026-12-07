@@ -1,0 +1,920 @@
+package tracker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
+	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+var (
+	handlerTestUserID = pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	handlerTestRecordID = pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+)
+
+// handlerTestSessionRepository provides a valid session to the real
+// authentication middleware during handler tests.
+type handlerTestSessionRepository struct {
+	session generateddb.Session
+}
+
+func (m *handlerTestSessionRepository) CreateSession(
+	context.Context,
+	generateddb.CreateSessionParams,
+) (generateddb.Session, error) {
+	return generateddb.Session{}, nil
+}
+
+func (m *handlerTestSessionRepository) GetSessionByTokenHash(
+	context.Context,
+	string,
+) (generateddb.Session, error) {
+	return m.session, nil
+}
+
+func (m *handlerTestSessionRepository) DeleteSession(
+	context.Context,
+	pgtype.UUID,
+) error {
+	return nil
+}
+
+func (m *handlerTestSessionRepository) UpdateSessionLastUsed(
+	context.Context,
+	pgtype.UUID,
+) error {
+	return nil
+}
+
+func (m *handlerTestSessionRepository) ListActiveSessionsForUser(
+	context.Context,
+	pgtype.UUID,
+) ([]generateddb.ListActiveSessionsForUserRow, error) {
+	return nil, nil
+}
+
+func (m *handlerTestSessionRepository) DeleteSessionForUser(
+	context.Context,
+	generateddb.DeleteSessionForUserParams,
+) (int64, error) {
+	return 0, nil
+}
+
+func performAuthenticatedHandlerRequest(
+	t *testing.T,
+	method string,
+	route string,
+	path string,
+	body string,
+	handler http.HandlerFunc,
+) *httptest.ResponseRecorder {
+	t.Helper()
+
+	router := chi.NewRouter()
+	router.Method(method, route, handler)
+
+	sessionRepository := &handlerTestSessionRepository{
+		session: generateddb.Session{
+			ID:     handlerTestRecordID,
+			UserID: handlerTestUserID,
+			ExpiresAt: pgtype.Timestamptz{
+				Time:  time.Now().Add(time.Hour),
+				Valid: true,
+			},
+		},
+	}
+
+	sessionService := auth.NewSessionService(sessionRepository)
+	authenticatedHandler := auth.AuthMiddleware(sessionService, router)
+
+	request := httptest.NewRequest(
+		method,
+		path,
+		strings.NewReader(body),
+	)
+
+	request.AddCookie(&http.Cookie{
+		Name:  "session",
+		Value: "test-session-token",
+	})
+
+	recorder := httptest.NewRecorder()
+
+	authenticatedHandler.ServeHTTP(recorder, request)
+
+	return recorder
+}
+
+func decodeHandlerResponse[T any](
+	t *testing.T,
+	recorder *httptest.ResponseRecorder,
+) T {
+	t.Helper()
+
+	var result T
+
+	if err := json.NewDecoder(recorder.Body).Decode(&result); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	return result
+}
+
+func TestCreateApplicationHandlerSuccess(t *testing.T) {
+	var received generateddb.CreateApplicationParams
+
+	applicationRepository := &applicationRepoMock{
+		createFn: func(
+			_ context.Context,
+			params generateddb.CreateApplicationParams,
+		) (generateddb.Application, error) {
+			received = params
+
+			return generateddb.Application{
+				ID:        handlerTestRecordID,
+				UserID:    params.UserID,
+				RoleTitle: params.RoleTitle,
+				Status:    "saved",
+				Priority:  "medium",
+				Metadata:  []byte(`{}`),
+				Tags:      []string{},
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/applications",
+		"/applications",
+		`{"role_title":"Backend Engineer"}`,
+		handler.CreateApplication,
+	)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status 201, got %d: %s",
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+
+	if received.UserID != handlerTestUserID {
+		t.Fatal("expected authenticated user ID to reach the service")
+	}
+
+	if received.RoleTitle != "Backend Engineer" {
+		t.Fatalf("unexpected role title: %q", received.RoleTitle)
+	}
+
+	response := decodeHandlerResponse[applicationResponse](t, recorder)
+
+	if response.ID != handlerTestRecordID.String() {
+		t.Fatalf("unexpected response ID: %s", response.ID)
+	}
+
+	if response.RoleTitle != "Backend Engineer" {
+		t.Fatalf("unexpected response role title: %s", response.RoleTitle)
+	}
+
+	if string(response.Metadata) != `{}` {
+		t.Fatalf("expected empty metadata object, got %s", response.Metadata)
+	}
+}
+
+func TestCreateApplicationHandlerRejectsUnknownFields(t *testing.T) {
+	repositoryCalled := false
+
+	applicationRepository := &applicationRepoMock{
+		createFn: func(
+			context.Context,
+			generateddb.CreateApplicationParams,
+		) (generateddb.Application, error) {
+			repositoryCalled = true
+			return generateddb.Application{}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/applications",
+		"/applications",
+		`{"role_title":"Backend Engineer","unexpected":"value"}`,
+		handler.CreateApplication,
+	)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", recorder.Code)
+	}
+
+	if repositoryCalled {
+		t.Fatal("repository should not be called for invalid JSON fields")
+	}
+}
+
+func TestCreateTaskHandlerSuccess(t *testing.T) {
+	var received generateddb.CreateTaskParams
+
+	taskRepository := &taskRepoMock{
+		createFn: func(
+			_ context.Context,
+			params generateddb.CreateTaskParams,
+		) (generateddb.Task, error) {
+			received = params
+
+			return generateddb.Task{
+				ID:       handlerTestRecordID,
+				UserID:   params.UserID,
+				Title:    params.Title,
+				Status:   "pending",
+				Priority: "medium",
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(taskRepository),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/tasks",
+		"/tasks",
+		`{"title":"Prepare project documentation"}`,
+		handler.CreateTask,
+	)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status 201, got %d: %s",
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+
+	if received.UserID != handlerTestUserID {
+		t.Fatal("expected authenticated user ID to reach the service")
+	}
+
+	if received.Title != "Prepare project documentation" {
+		t.Fatalf("unexpected task title: %q", received.Title)
+	}
+
+	response := decodeHandlerResponse[taskResponse](t, recorder)
+
+	if response.ID != handlerTestRecordID.String() {
+		t.Fatalf("unexpected response ID: %s", response.ID)
+	}
+
+	if response.Title != "Prepare project documentation" {
+		t.Fatalf("unexpected response title: %s", response.Title)
+	}
+}
+
+func TestGetTaskHandlerNotFound(t *testing.T) {
+	taskRepository := &taskRepoMock{
+		getFn: func(
+			context.Context,
+			generateddb.GetTaskByIDParams,
+		) (generateddb.Task, error) {
+			return generateddb.Task{}, pgx.ErrNoRows
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(taskRepository),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/tasks/{taskID}",
+		"/tasks/"+handlerTestRecordID.String(),
+		"",
+		handler.GetTask,
+	)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf(
+			"expected status 404, got %d: %s",
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
+func TestCreateActivityHandlerSuccess(t *testing.T) {
+	var received generateddb.CreateActivityParams
+
+	activityRepository := &activityRepoMock{
+		createFn: func(
+			_ context.Context,
+			params generateddb.CreateActivityParams,
+		) (generateddb.Activity, error) {
+			received = params
+
+			return generateddb.Activity{
+				ID:           handlerTestRecordID,
+				UserID:       params.UserID,
+				Title:        params.Title,
+				ActivityType: "research",
+				Source:       "manual",
+				Tags:         []string{},
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(activityRepository),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/activities",
+		"/activities",
+		`{"title":"Research backend architecture"}`,
+		handler.CreateActivity,
+	)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status 201, got %d: %s",
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+
+	if received.UserID != handlerTestUserID {
+		t.Fatal("expected authenticated user ID to reach the service")
+	}
+
+	if received.Title != "Research backend architecture" {
+		t.Fatalf("unexpected activity title: %q", received.Title)
+	}
+
+	response := decodeHandlerResponse[activityResponse](t, recorder)
+
+	if response.ID != handlerTestRecordID.String() {
+		t.Fatalf("unexpected response ID: %s", response.ID)
+	}
+
+	if response.Title != "Research backend architecture" {
+		t.Fatalf("unexpected response title: %s", response.Title)
+	}
+}
+
+func TestTrackerHandlerRequiresAuthentication(t *testing.T) {
+	handler := http.HandlerFunc(func(
+		http.ResponseWriter,
+		*http.Request,
+	) {
+	})
+
+	authenticatedHandler := auth.AuthMiddleware(
+		auth.NewSessionService(&handlerTestSessionRepository{}),
+		handler,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/applications",
+		nil,
+	)
+
+	recorder := httptest.NewRecorder()
+
+	authenticatedHandler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf(
+			"expected status 401, got %d",
+			recorder.Code,
+		)
+	}
+}
+
+func TestListApplicationsHandlerSuccess(t *testing.T) {
+	var received generateddb.ListApplicationsParams
+
+	applicationRepository := &applicationRepoMock{
+		listFn: func(
+			_ context.Context,
+			params generateddb.ListApplicationsParams,
+		) ([]generateddb.Application, error) {
+			received = params
+			return []generateddb.Application{{
+				ID:        handlerTestRecordID,
+				UserID:    params.UserID,
+				RoleTitle: "Backend Engineer",
+				Status:    "applied",
+				Priority:  "high",
+				Metadata:  []byte(`{}`),
+				Tags:      []string{},
+			}}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	companyID := handlerTestRecordID.String()
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/applications",
+		"/applications?status=applied&priority=high&company_id="+companyID+"&search=backend&limit=5&offset=10",
+		"",
+		handler.ListApplications,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.UserID != handlerTestUserID {
+		t.Fatal("expected authenticated user ID to reach the service")
+	}
+
+	if received.Status == nil || *received.Status != "applied" {
+		t.Fatalf("unexpected status filter: %v", received.Status)
+	}
+
+	if received.Priority == nil || *received.Priority != "high" {
+		t.Fatalf("unexpected priority filter: %v", received.Priority)
+	}
+
+	if received.CompanyID != handlerTestRecordID {
+		t.Fatal("expected company ID filter to reach the service")
+	}
+
+	if received.SearchQuery == nil || *received.SearchQuery != "backend" {
+		t.Fatalf("unexpected search filter: %v", received.SearchQuery)
+	}
+
+	if received.PageLimit != 5 || received.PageOffset != 10 {
+		t.Fatalf("unexpected pagination: limit=%d offset=%d", received.PageLimit, received.PageOffset)
+	}
+
+	response := decodeHandlerResponse[[]applicationResponse](t, recorder)
+
+	if len(response) != 1 || response[0].RoleTitle != "Backend Engineer" {
+		t.Fatalf("unexpected list response: %+v", response)
+	}
+}
+
+func TestListTasksHandlerSuccess(t *testing.T) {
+	var received generateddb.ListTasksParams
+
+	taskRepository := &taskRepoMock{
+		listFn: func(
+			_ context.Context,
+			params generateddb.ListTasksParams,
+		) ([]generateddb.Task, error) {
+			received = params
+			return []generateddb.Task{{
+				ID:       handlerTestRecordID,
+				UserID:   params.UserID,
+				Title:    "Prepare documentation",
+				Status:   "in_progress",
+				Priority: "urgent",
+			}}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(taskRepository),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/tasks",
+		"/tasks?status=in_progress&priority=urgent&limit=8&offset=2",
+		"",
+		handler.ListTasks,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.UserID != handlerTestUserID {
+		t.Fatal("expected authenticated user ID to reach the service")
+	}
+
+	if received.Status == nil || *received.Status != "in_progress" {
+		t.Fatalf("unexpected status filter: %v", received.Status)
+	}
+
+	if received.Priority == nil || *received.Priority != "urgent" {
+		t.Fatalf("unexpected priority filter: %v", received.Priority)
+	}
+
+	if received.PageLimit != 8 || received.PageOffset != 2 {
+		t.Fatalf("unexpected pagination: limit=%d offset=%d", received.PageLimit, received.PageOffset)
+	}
+
+	response := decodeHandlerResponse[[]taskResponse](t, recorder)
+
+	if len(response) != 1 || response[0].Title != "Prepare documentation" {
+		t.Fatalf("unexpected list response: %+v", response)
+	}
+}
+
+func TestListActivitiesHandlerSuccess(t *testing.T) {
+	var received generateddb.ListActivitiesParams
+
+	activityRepository := &activityRepoMock{
+		listFn: func(
+			_ context.Context,
+			params generateddb.ListActivitiesParams,
+		) ([]generateddb.Activity, error) {
+			received = params
+			return []generateddb.Activity{{
+				ID:           handlerTestRecordID,
+				UserID:       params.UserID,
+				Title:        "Research architecture",
+				ActivityType: "research",
+				Source:       "manual",
+				Tags:         []string{},
+			}}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(activityRepository),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/activities",
+		"/activities?activity_type=research&source=manual&limit=12&offset=3",
+		"",
+		handler.ListActivities,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.UserID != handlerTestUserID {
+		t.Fatal("expected authenticated user ID to reach the service")
+	}
+
+	if received.ActivityType == nil || *received.ActivityType != "research" {
+		t.Fatalf("unexpected activity type filter: %v", received.ActivityType)
+	}
+
+	if received.Source == nil || *received.Source != "manual" {
+		t.Fatalf("unexpected source filter: %v", received.Source)
+	}
+
+	if received.PageLimit != 12 || received.PageOffset != 3 {
+		t.Fatalf("unexpected pagination: limit=%d offset=%d", received.PageLimit, received.PageOffset)
+	}
+
+	response := decodeHandlerResponse[[]activityResponse](t, recorder)
+
+	if len(response) != 1 || response[0].Title != "Research architecture" {
+		t.Fatalf("unexpected list response: %+v", response)
+	}
+}
+
+func TestUpdateApplicationHandlerSuccess(t *testing.T) {
+	var received generateddb.UpdateApplicationParams
+
+	applicationRepository := &applicationRepoMock{
+		updateFn: func(
+			_ context.Context,
+			params generateddb.UpdateApplicationParams,
+		) (generateddb.Application, error) {
+			received = params
+
+			return generateddb.Application{
+				ID:        params.ID,
+				UserID:    params.UserID,
+				RoleTitle: params.RoleTitle,
+				Status:    params.Status,
+				Priority:  params.Priority,
+				Version:   params.Version + 1,
+				Metadata:  params.Metadata,
+				Tags:      params.Tags,
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPut,
+		"/applications/{applicationID}",
+		"/applications/"+handlerTestRecordID.String(),
+		`{"role_title":"Backend Engineer","status":"interview","priority":"high","version":3}`,
+		handler.UpdateApplication,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.ID != handlerTestRecordID {
+		t.Fatal("expected URL application ID to reach the service")
+	}
+
+	if received.UserID != handlerTestUserID {
+		t.Fatal("expected authenticated user ID to reach the service")
+	}
+
+	if received.Version != 3 {
+		t.Fatalf("expected version 3, got %d", received.Version)
+	}
+
+	if received.RoleTitle != "Backend Engineer" {
+		t.Fatalf("unexpected role title: %q", received.RoleTitle)
+	}
+
+	if received.Status != "interview" || received.Priority != "high" {
+		t.Fatalf("unexpected status or priority: %s, %s", received.Status, received.Priority)
+	}
+
+	if string(received.Metadata) != `{}` {
+		t.Fatalf("expected default metadata, got %s", received.Metadata)
+	}
+}
+
+func TestUpdateTaskHandlerSuccess(t *testing.T) {
+	var received generateddb.UpdateTaskParams
+
+	taskRepository := &taskRepoMock{
+		updateFn: func(
+			_ context.Context,
+			params generateddb.UpdateTaskParams,
+		) (generateddb.Task, error) {
+			received = params
+
+			return generateddb.Task{
+				ID:       params.ID,
+				UserID:   params.UserID,
+				Title:    params.Title,
+				Status:   params.Status,
+				Priority: params.Priority,
+				Version:  params.Version + 1,
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(taskRepository),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPut,
+		"/tasks/{taskID}",
+		"/tasks/"+handlerTestRecordID.String(),
+		`{"title":"Finish documentation","status":"in_progress","priority":"high","version":4}`,
+		handler.UpdateTask,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.ID != handlerTestRecordID {
+		t.Fatal("expected URL task ID to reach the service")
+	}
+
+	if received.UserID != handlerTestUserID {
+		t.Fatal("expected authenticated user ID to reach the service")
+	}
+
+	if received.Version != 4 {
+		t.Fatalf("expected version 4, got %d", received.Version)
+	}
+
+	if received.Title != "Finish documentation" {
+		t.Fatalf("unexpected title: %q", received.Title)
+	}
+
+	response := decodeHandlerResponse[taskResponse](t, recorder)
+
+	if response.Version != 5 {
+		t.Fatalf("expected response version 5, got %d", response.Version)
+	}
+}
+
+func TestArchiveApplicationHandlerSuccess(t *testing.T) {
+	var received generateddb.ArchiveApplicationParams
+
+	applicationRepository := &applicationRepoMock{
+		archiveFn: func(
+			_ context.Context,
+			params generateddb.ArchiveApplicationParams,
+		) (int64, error) {
+			received = params
+			return 1, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodDelete,
+		"/applications/{applicationID}",
+		"/applications/"+handlerTestRecordID.String(),
+		"",
+		handler.ArchiveApplication,
+	)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("expected status 204, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.ID != handlerTestRecordID || received.UserID != handlerTestUserID {
+		t.Fatal("expected application ID and authenticated user ID to reach the service")
+	}
+}
+
+func TestArchiveTaskHandlerSuccess(t *testing.T) {
+	var received generateddb.ArchiveTaskParams
+
+	taskRepository := &taskRepoMock{
+		archiveFn: func(
+			_ context.Context,
+			params generateddb.ArchiveTaskParams,
+		) (int64, error) {
+			received = params
+			return 1, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(taskRepository),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodDelete,
+		"/tasks/{taskID}",
+		"/tasks/"+handlerTestRecordID.String(),
+		"",
+		handler.ArchiveTask,
+	)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("expected status 204, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.ID != handlerTestRecordID || received.UserID != handlerTestUserID {
+		t.Fatal("expected task ID and authenticated user ID to reach the service")
+	}
+}
+
+func TestListApplicationsHandlerRejectsInvalidPagination(t *testing.T) {
+	repositoryCalled := false
+
+	applicationRepository := &applicationRepoMock{
+		listFn: func(
+			context.Context,
+			generateddb.ListApplicationsParams,
+		) ([]generateddb.Application, error) {
+			repositoryCalled = true
+			return nil, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/applications",
+		"/applications?limit=-1",
+		"",
+		handler.ListApplications,
+	)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", recorder.Code)
+	}
+
+	if repositoryCalled {
+		t.Fatal("repository should not be called for invalid pagination")
+	}
+}
+
+func TestGetApplicationHandlerRejectsInvalidID(t *testing.T) {
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/applications/{applicationID}",
+		"/applications/not-a-uuid",
+		"",
+		handler.GetApplication,
+	)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestListTasksHandlerInternalError(t *testing.T) {
+	taskRepository := &taskRepoMock{
+		listFn: func(
+			context.Context,
+			generateddb.ListTasksParams,
+		) ([]generateddb.Task, error) {
+			return nil, errors.New("database unavailable")
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(taskRepository),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/tasks",
+		"/tasks",
+		"",
+		handler.ListTasks,
+	)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status 500, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+}

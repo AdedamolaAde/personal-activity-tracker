@@ -469,3 +469,224 @@ func TestRequireScopeMissingContext(t *testing.T) {
 		t.Fatalf("expected status 403, got %d", recorder.Code)
 	}
 }
+
+func TestAuthOrAccessTokenMiddlewareValidSession(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	sessionID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	sessionMock := &mockSessionRepository{
+		foundSession: generateddb.Session{
+			ID:     sessionID,
+			UserID: userID,
+			ExpiresAt: pgtype.Timestamptz{
+				Time:  time.Now().Add(time.Hour),
+				Valid: true,
+			},
+		},
+	}
+
+	sessionService := NewSessionService(sessionMock)
+	tokenService := NewAccessTokenService(&mockAccessTokenRepository{})
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUserID, ok := UserIDFromContext(r.Context())
+		if !ok || gotUserID != userID.String() {
+			t.Errorf("unexpected user ID: %q, found: %v", gotUserID, ok)
+		}
+
+		_, ok = SessionIDFromContext(r.Context())
+		if !ok {
+			t.Error("expected session ID in context")
+		}
+
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := AuthOrAccessTokenMiddleware(
+		sessionService,
+		tokenService,
+		next,
+	)
+
+	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	request.AddCookie(&http.Cookie{
+		Name:  "session",
+		Value: "valid-session",
+	})
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", recorder.Code)
+	}
+}
+
+func TestAuthOrAccessTokenMiddlewareValidAccessToken(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	tokenID := pgtype.UUID{
+		Bytes: [16]byte{2},
+		Valid: true,
+	}
+
+	sessionService := NewSessionService(&mockSessionRepository{})
+
+	tokenRepo := &mockAccessTokenRepository{
+		foundToken: generateddb.AccessToken{
+			ID:     tokenID,
+			UserID: userID,
+			Scopes: []string{"applications:read"},
+			ExpiresAt: pgtype.Timestamptz{
+				Time:  time.Now().Add(time.Hour),
+				Valid: true,
+			},
+		},
+	}
+
+	tokenService := NewAccessTokenService(tokenRepo)
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUserID, ok := UserIDFromContext(r.Context())
+		if !ok || gotUserID != userID.String() {
+			t.Errorf("unexpected user ID: %q, found: %v", gotUserID, ok)
+		}
+
+		_, hasSession := SessionIDFromContext(r.Context())
+		if hasSession {
+			t.Error("PAT request should not have a session ID")
+		}
+
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := AuthOrAccessTokenMiddleware(
+		sessionService,
+		tokenService,
+		next,
+	)
+
+	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	request.Header.Set("Authorization", "Bearer valid-token")
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", recorder.Code)
+	}
+}
+
+func TestAuthOrAccessTokenMiddlewareInvalidTokenDoesNotFallbackToSession(t *testing.T) {
+	userID := pgtype.UUID{
+		Bytes: [16]byte{1},
+		Valid: true,
+	}
+
+	sessionMock := &mockSessionRepository{
+		foundSession: generateddb.Session{
+			ID: pgtype.UUID{
+				Bytes: [16]byte{2},
+				Valid: true,
+			},
+			UserID: userID,
+			ExpiresAt: pgtype.Timestamptz{
+				Time:  time.Now().Add(time.Hour),
+				Valid: true,
+			},
+		},
+	}
+
+	sessionService := NewSessionService(sessionMock)
+
+	tokenRepo := &mockAccessTokenRepository{
+		getErr: pgx.ErrNoRows,
+	}
+
+	tokenService := NewAccessTokenService(tokenRepo)
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("next handler should not be called")
+	})
+
+	handler := AuthOrAccessTokenMiddleware(
+		sessionService,
+		tokenService,
+		next,
+	)
+
+	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	request.Header.Set("Authorization", "Bearer invalid-token")
+	request.AddCookie(&http.Cookie{
+		Name:  "session",
+		Value: "valid-session",
+	})
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("expected status 401, got %d", recorder.Code)
+	}
+}
+
+func TestAuthOrAccessTokenMiddlewareMissingCredentials(t *testing.T) {
+	sessionService := NewSessionService(&mockSessionRepository{})
+	tokenService := NewAccessTokenService(&mockAccessTokenRepository{})
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("next handler should not be called")
+	})
+
+	handler := AuthOrAccessTokenMiddleware(
+		sessionService,
+		tokenService,
+		next,
+	)
+
+	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("expected status 401, got %d", recorder.Code)
+	}
+}
+
+func TestRequireScopeAllowsSessionAuthentication(t *testing.T) {
+	ctx := context.WithValue(
+		context.Background(),
+		sessionIDContextKey,
+		pgtype.UUID{
+			Bytes: [16]byte{1},
+			Valid: true,
+		},
+	)
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	handler := RequireScope("applications:write", next)
+
+	request := httptest.NewRequest(http.MethodPost, "/protected", nil)
+	request = request.WithContext(ctx)
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", recorder.Code)
+	}
+}

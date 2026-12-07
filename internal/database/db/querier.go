@@ -11,20 +11,33 @@ import (
 )
 
 type Querier interface {
+	ArchiveApplication(ctx context.Context, arg ArchiveApplicationParams) (int64, error)
+	ArchiveTask(ctx context.Context, arg ArchiveTaskParams) (int64, error)
 	CreateAccessToken(ctx context.Context, arg CreateAccessTokenParams) (AccessToken, error)
+	CreateActivity(ctx context.Context, arg CreateActivityParams) (Activity, error)
+	CreateApplication(ctx context.Context, arg CreateApplicationParams) (Application, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
+	CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteSession(ctx context.Context, id pgtype.UUID) error
 	DeleteSessionForUser(ctx context.Context, arg DeleteSessionForUserParams) (int64, error)
 	GetAccessTokenByHash(ctx context.Context, tokenHash string) (AccessToken, error)
+	GetActivityByID(ctx context.Context, arg GetActivityByIDParams) (Activity, error)
+	GetApplicationByID(ctx context.Context, arg GetApplicationByIDParams) (Application, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash string) (Session, error)
+	GetTaskByID(ctx context.Context, arg GetTaskByIDParams) (Task, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
 	ListAccessTokensForUser(ctx context.Context, userID pgtype.UUID) ([]ListAccessTokensForUserRow, error)
 	ListActiveSessionsForUser(ctx context.Context, userID pgtype.UUID) ([]ListActiveSessionsForUserRow, error)
+	ListActivities(ctx context.Context, arg ListActivitiesParams) ([]Activity, error)
+	ListApplications(ctx context.Context, arg ListApplicationsParams) ([]Application, error)
+	ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, error)
 	RevokeAccessTokenForUser(ctx context.Context, arg RevokeAccessTokenForUserParams) (int64, error)
 	UpdateAccessTokenLastUsed(ctx context.Context, id pgtype.UUID) error
+	UpdateApplication(ctx context.Context, arg UpdateApplicationParams) (Application, error)
 	UpdateSessionLastUsed(ctx context.Context, id pgtype.UUID) error
+	UpdateTask(ctx context.Context, arg UpdateTaskParams) (Task, error)
 }
 
 var _ Querier = (*Queries)(nil)
