@@ -218,12 +218,17 @@ func (r *integrationApplicationRepository) ArchiveApplication(
 	return 1, nil
 }
 
-type integrationTaskRepository struct{}
+type integrationTaskRepository struct {
+	listCalled   bool
+	listUserID   pgtype.UUID
+	createCalled bool
+}
 
 func (r *integrationTaskRepository) CreateTask(
 	context.Context,
 	generateddb.CreateTaskParams,
 ) (generateddb.Task, error) {
+	r.createCalled = true
 	return generateddb.Task{}, nil
 }
 
@@ -235,9 +240,11 @@ func (r *integrationTaskRepository) GetTaskByID(
 }
 
 func (r *integrationTaskRepository) ListTasks(
-	context.Context,
-	generateddb.ListTasksParams,
+	_ context.Context,
+	arg generateddb.ListTasksParams,
 ) ([]generateddb.Task, error) {
+	r.listCalled = true
+	r.listUserID = arg.UserID
 	return []generateddb.Task{}, nil
 }
 
@@ -255,12 +262,17 @@ func (r *integrationTaskRepository) ArchiveTask(
 	return 1, nil
 }
 
-type integrationActivityRepository struct{}
+type integrationActivityRepository struct {
+	listCalled   bool
+	listUserID   pgtype.UUID
+	createCalled bool
+}
 
 func (r *integrationActivityRepository) CreateActivity(
 	context.Context,
 	generateddb.CreateActivityParams,
 ) (generateddb.Activity, error) {
+	r.createCalled = true
 	return generateddb.Activity{}, nil
 }
 
@@ -272,9 +284,11 @@ func (r *integrationActivityRepository) GetActivityByID(
 }
 
 func (r *integrationActivityRepository) ListActivities(
-	context.Context,
-	generateddb.ListActivitiesParams,
+	_ context.Context,
+	arg generateddb.ListActivitiesParams,
 ) ([]generateddb.Activity, error) {
+	r.listCalled = true
+	r.listUserID = arg.UserID
 	return []generateddb.Activity{}, nil
 }
 
@@ -287,6 +301,8 @@ type integrationTestEnvironment struct {
 	sessionRepo     *integrationSessionRepository
 	accessTokenRepo *integrationAccessTokenRepository
 	applicationRepo *integrationApplicationRepository
+	taskRepo        *integrationTaskRepository
+	activityRepo    *integrationActivityRepository
 }
 
 func newIntegrationTestEnvironment(
@@ -321,9 +337,12 @@ func newIntegrationTestEnvironment(
 		},
 	}
 
+	applicationRepo := &integrationApplicationRepository{}
+	taskRepo := &integrationTaskRepository{}
+	activityRepo := &integrationActivityRepository{}
+
 	sessionService := auth.NewSessionService(sessionRepo)
 	accessTokenService := auth.NewAccessTokenService(accessTokenRepo)
-
 	authService := auth.NewService(&integrationUserRepository{})
 
 	authHandler := auth.NewHandler(
@@ -333,11 +352,9 @@ func newIntegrationTestEnvironment(
 		false,
 	)
 
-	applicationRepo := &integrationApplicationRepository{}
-
 	applicationService := tracker.NewApplicationService(applicationRepo)
-	taskService := tracker.NewTaskService(&integrationTaskRepository{})
-	activityService := tracker.NewActivityService(&integrationActivityRepository{})
+	taskService := tracker.NewTaskService(taskRepo)
+	activityService := tracker.NewActivityService(activityRepo)
 
 	trackerHandler := tracker.NewHandler(
 		applicationService,
@@ -358,6 +375,8 @@ func newIntegrationTestEnvironment(
 		sessionRepo:     sessionRepo,
 		accessTokenRepo: accessTokenRepo,
 		applicationRepo: applicationRepo,
+		taskRepo:        taskRepo,
+		activityRepo:    activityRepo,
 	}
 }
 
@@ -650,5 +669,251 @@ func TestRouterMeRejectsSessionAuthentication(t *testing.T) {
 			response.Code,
 			response.Body.String(),
 		)
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Task route integration tests
+// -----------------------------------------------------------------------------
+
+func TestRouterTasksAcceptsScopedAccessToken(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/tasks",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.taskRepo.listCalled {
+		t.Fatal("expected task repository to be called")
+	}
+
+	if env.taskRepo.listUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach task repository")
+	}
+}
+
+func TestRouterTasksRejectsMissingReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/tasks",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.taskRepo.listCalled {
+		t.Fatal("task repository should not be called without tasks:read")
+	}
+}
+
+func TestRouterTasksAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/tasks",
+		"",
+		integrationAccessToken,
+		`{"title":"Integration test task"}`,
+	)
+
+	if response.Code < 200 || response.Code >= 300 {
+		t.Fatalf(
+			"expected successful response, got %d: %s",
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.taskRepo.createCalled {
+		t.Fatal("expected task repository to create the task")
+	}
+}
+
+func TestRouterTasksRejectsWriteWithReadOnlyScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/tasks",
+		"",
+		integrationAccessToken,
+		`{"title":"Integration test task"}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.taskRepo.createCalled {
+		t.Fatal("task should not be created without tasks:write")
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Activity route integration tests
+// -----------------------------------------------------------------------------
+
+func TestRouterActivitiesAcceptsScopedAccessToken(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"activities:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/activities",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.activityRepo.listCalled {
+		t.Fatal("expected activity repository to be called")
+	}
+
+	if env.activityRepo.listUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach activity repository")
+	}
+}
+
+func TestRouterActivitiesRejectsMissingReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/activities",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.activityRepo.listCalled {
+		t.Fatal("activity repository should not be called without activities:read")
+	}
+}
+
+func TestRouterActivitiesAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"activities:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/activities",
+		"",
+		integrationAccessToken,
+		`{"title":"Integration test activity"}`,
+	)
+
+	if response.Code < 200 || response.Code >= 300 {
+		t.Fatalf(
+			"expected successful response, got %d: %s",
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.activityRepo.createCalled {
+		t.Fatal("expected activity repository to create the activity")
+	}
+}
+
+func TestRouterActivitiesRejectsWriteWithReadOnlyScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"activities:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/activities",
+		"",
+		integrationAccessToken,
+		`{"title":"Integration test activity"}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.activityRepo.createCalled {
+		t.Fatal("activity should not be created without activities:write")
 	}
 }
