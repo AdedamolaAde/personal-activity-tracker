@@ -91,7 +91,7 @@ func (s *TaskService) Create(
 		DueAt:         input.DueAt,
 	})
 	if err != nil {
-		return generateddb.Task{}, fmt.Errorf("create task: %w", err)
+		return generateddb.Task{}, mapDatabaseError(fmt.Errorf("create task: %w", err))
 	}
 
 	return result, nil
@@ -211,7 +211,7 @@ func (s *TaskService) Update(
 	}
 
 	if err != nil {
-		return generateddb.Task{}, fmt.Errorf("update task: %w", err)
+		return generateddb.Task{}, mapDatabaseError(fmt.Errorf("update task: %w", err))
 	}
 
 	return result, nil

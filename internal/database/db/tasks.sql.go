@@ -234,24 +234,69 @@ func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, e
 }
 
 const updateTask = `-- name: UpdateTask :one
-UPDATE tasks
-SET
-    project_id = $1,
-    application_id = $2,
-    title = $3,
-    description = $4,
-    status = $5,
-    priority = $6,
-    due_at = $7,
-    started_at = $8,
-    completed_at = $9,
-    version = version + 1,
-    updated_at = now()
-WHERE id = $10
-  AND user_id = $11
-  AND version = $12
-  AND archived_at IS NULL
-RETURNING id, user_id, project_id, application_id, title, description, status, priority, due_at, started_at, completed_at, version, created_at, updated_at, archived_at
+WITH updated AS (
+    UPDATE tasks
+    SET
+        project_id = $1,
+        application_id = $2,
+        title = $3,
+        description = $4,
+        status = $5,
+        priority = $6,
+        due_at = $7,
+        started_at = $8,
+        completed_at = COALESCE(
+            $9::timestamptz,
+            CASE
+                WHEN $5::text = 'done' AND completed_at IS NULL
+                THEN now()
+                ELSE completed_at
+            END
+        ),
+        version = version + 1,
+        updated_at = now()
+    WHERE tasks.id = $10
+      AND tasks.user_id = $11
+      AND tasks.version = $12
+      AND tasks.archived_at IS NULL
+    RETURNING id, user_id, project_id, application_id, title, description, status, priority, due_at, started_at, completed_at, version, created_at, updated_at, archived_at
+), completion_activity AS (
+    INSERT INTO activities (
+        user_id,
+        application_id,
+        project_id,
+        task_id,
+        title,
+        description,
+        activity_type,
+        source,
+        occurred_at
+    )
+    SELECT
+        user_id,
+        application_id,
+        project_id,
+        id,
+        'Completed task: ' || title,
+        NULLIF(description, ''),
+        'project_work',
+        'task_completion',
+        COALESCE(completed_at, now())
+    FROM updated
+    WHERE status = 'done'
+    ON CONFLICT DO NOTHING
+    RETURNING id
+), cancelled_reminders AS (
+    UPDATE reminders
+    SET status = 'cancelled'
+    FROM updated
+    WHERE reminders.task_id = updated.id
+      AND reminders.user_id = updated.user_id
+      AND reminders.status = 'pending'
+      AND updated.status IN ('done', 'cancelled')
+    RETURNING reminders.id
+)
+SELECT id, user_id, project_id, application_id, title, description, status, priority, due_at, started_at, completed_at, version, created_at, updated_at, archived_at FROM updated
 `
 
 type UpdateTaskParams struct {
@@ -269,7 +314,25 @@ type UpdateTaskParams struct {
 	Version       int32              `json:"version"`
 }
 
-func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (Task, error) {
+type UpdateTaskRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
+	ApplicationID pgtype.UUID        `json:"application_id"`
+	Title         string             `json:"title"`
+	Description   string             `json:"description"`
+	Status        string             `json:"status"`
+	Priority      string             `json:"priority"`
+	DueAt         pgtype.Timestamptz `json:"due_at"`
+	StartedAt     pgtype.Timestamptz `json:"started_at"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	Version       int32              `json:"version"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	ArchivedAt    pgtype.Timestamptz `json:"archived_at"`
+}
+
+func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (UpdateTaskRow, error) {
 	row := q.db.QueryRow(ctx, updateTask,
 		arg.ProjectID,
 		arg.ApplicationID,
@@ -284,7 +347,7 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (Task, e
 		arg.UserID,
 		arg.Version,
 	)
-	var i Task
+	var i UpdateTaskRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,

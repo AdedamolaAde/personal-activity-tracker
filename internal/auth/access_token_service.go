@@ -77,6 +77,7 @@ func (s *AccessTokenService) Create(
 		return CreatedAccessToken{}, ErrInvalidAccessTokenName
 	}
 
+	scopes = normalizeAccessTokenScopes(scopes)
 	if err := validateAccessTokenScopes(scopes); err != nil {
 		return CreatedAccessToken{}, err
 	}
@@ -87,7 +88,7 @@ func (s *AccessTokenService) Create(
 	}
 	tokenHash, err := HashAccessToken(token)
 	if err != nil {
-		return CreatedAccessToken{}, fmt.Errorf("hash access tokenL %w", err)
+		return CreatedAccessToken{}, fmt.Errorf("hash access token: %w", err)
 	}
 
 	if scopes == nil {
@@ -200,6 +201,19 @@ var allowedAccessTokenScopes = map[string]struct{}{
 	"tasks:write":        {},
 	"activities:read":    {},
 	"activities:write":   {},
+}
+
+func normalizeAccessTokenScopes(scopes []string) []string {
+	if scopes == nil {
+		return nil
+	}
+
+	normalized := make([]string, len(scopes))
+	for i, scope := range scopes {
+		normalized[i] = strings.TrimSpace(scope)
+	}
+
+	return normalized
 }
 
 func validateAccessTokenScopes(scopes []string) error {

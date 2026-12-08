@@ -103,7 +103,7 @@ func (s *ActivityService) Create(
 		Tags:            input.Tags,
 	})
 	if err != nil {
-		return generateddb.Activity{}, fmt.Errorf("create activity: %w", err)
+		return generateddb.Activity{}, mapDatabaseError(fmt.Errorf("create activity: %w", err))
 	}
 
 	return result, nil

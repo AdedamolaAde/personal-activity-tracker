@@ -115,7 +115,7 @@ func TestCreateAccessTokenSuccess(t *testing.T) {
 		context.Background(),
 		userID,
 		" GitHub Integration ",
-		[]string{"applications:read"},
+		[]string{" applications:read "},
 		nil,
 	)
 
@@ -137,6 +137,10 @@ func TestCreateAccessTokenSuccess(t *testing.T) {
 
 	if mock.createArg.Name != "GitHub Integration" {
 		t.Fatal("expected trimmed name to be stored")
+	}
+
+	if len(mock.createArg.Scopes) != 1 || mock.createArg.Scopes[0] != "applications:read" {
+		t.Fatalf("expected normalized scopes to be stored, got %v", mock.createArg.Scopes)
 	}
 
 	if mock.createArg.TokenHash == created.Token {

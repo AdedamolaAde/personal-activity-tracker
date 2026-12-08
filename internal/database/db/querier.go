@@ -15,7 +15,7 @@ type Querier interface {
 	ArchiveTask(ctx context.Context, arg ArchiveTaskParams) (int64, error)
 	CreateAccessToken(ctx context.Context, arg CreateAccessTokenParams) (AccessToken, error)
 	CreateActivity(ctx context.Context, arg CreateActivityParams) (Activity, error)
-	CreateApplication(ctx context.Context, arg CreateApplicationParams) (Application, error)
+	CreateApplication(ctx context.Context, arg CreateApplicationParams) (CreateApplicationRow, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
@@ -35,9 +35,9 @@ type Querier interface {
 	ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, error)
 	RevokeAccessTokenForUser(ctx context.Context, arg RevokeAccessTokenForUserParams) (int64, error)
 	UpdateAccessTokenLastUsed(ctx context.Context, id pgtype.UUID) error
-	UpdateApplication(ctx context.Context, arg UpdateApplicationParams) (Application, error)
+	UpdateApplication(ctx context.Context, arg UpdateApplicationParams) (UpdateApplicationRow, error)
 	UpdateSessionLastUsed(ctx context.Context, id pgtype.UUID) error
-	UpdateTask(ctx context.Context, arg UpdateTaskParams) (Task, error)
+	UpdateTask(ctx context.Context, arg UpdateTaskParams) (UpdateTaskRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

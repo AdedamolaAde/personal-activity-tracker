@@ -55,9 +55,10 @@ func main() {
 		accessTokenService,
 		secureCookies,
 	)
-	applicationService := tracker.NewApplicationService(api.queries)
-	taskService := tracker.NewTaskService(api.queries)
-	activityService := tracker.NewActivityService(api.queries)
+	store := tracker.NewStore(api.queries)
+	applicationService := tracker.NewApplicationService(store)
+	taskService := tracker.NewTaskService(store)
+	activityService := tracker.NewActivityService(store)
 
 	trackerHandler := tracker.NewHandler(
 		applicationService,

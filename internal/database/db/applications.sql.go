@@ -36,47 +36,64 @@ func (q *Queries) ArchiveApplication(ctx context.Context, arg ArchiveApplication
 }
 
 const createApplication = `-- name: CreateApplication :one
-INSERT INTO applications (
-    user_id,
-    company_id,
-    role_title,
-    employment_type,
-    work_mode,
-    location,
-    job_url,
-    source,
-    status,
-    priority,
-    deadline_at,
-    applied_at,
-    next_follow_up_at,
-    contact_name,
-    contact_email,
-    notes,
-    tags,
-    metadata
+WITH new_application AS (
+    INSERT INTO applications (
+        user_id,
+        company_id,
+        role_title,
+        employment_type,
+        work_mode,
+        location,
+        job_url,
+        source,
+        status,
+        priority,
+        deadline_at,
+        applied_at,
+        next_follow_up_at,
+        contact_name,
+        contact_email,
+        notes,
+        tags,
+        metadata
+    )
+    VALUES (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        COALESCE($9::text, 'saved'),
+        COALESCE($10::text, 'medium'),
+        $11,
+        $12,
+        $13,
+        $14,
+        $15,
+        COALESCE($16::text, ''),
+        COALESCE($17::text[], '{}'::text[]),
+        COALESCE($18::jsonb, '{}'::jsonb)
+    )
+    RETURNING id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at
+), new_event AS (
+    INSERT INTO application_events (
+        user_id,
+        application_id,
+        event_type,
+        to_status
+    )
+    SELECT
+        user_id,
+        id,
+        'created',
+        status
+    FROM new_application
+    RETURNING id
 )
-VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    COALESCE($9::text, 'saved'),
-    COALESCE($10::text, 'medium'),
-    $11,
-    $12,
-    $13,
-    $14,
-    $15,
-    COALESCE($16::text, ''),
-    COALESCE($17::text[], '{}'::text[]),
-    COALESCE($18::jsonb, '{}'::jsonb)
-)
-RETURNING id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at
+SELECT id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at FROM new_application
 `
 
 type CreateApplicationParams struct {
@@ -100,7 +117,35 @@ type CreateApplicationParams struct {
 	Metadata       []byte             `json:"metadata"`
 }
 
-func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationParams) (Application, error) {
+type CreateApplicationRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	CompanyID      pgtype.UUID        `json:"company_id"`
+	RoleTitle      string             `json:"role_title"`
+	EmploymentType *string            `json:"employment_type"`
+	WorkMode       *string            `json:"work_mode"`
+	Location       *string            `json:"location"`
+	JobUrl         *string            `json:"job_url"`
+	Source         *string            `json:"source"`
+	Status         string             `json:"status"`
+	Priority       string             `json:"priority"`
+	DateSaved      pgtype.Timestamptz `json:"date_saved"`
+	DeadlineAt     pgtype.Timestamptz `json:"deadline_at"`
+	AppliedAt      pgtype.Timestamptz `json:"applied_at"`
+	NextFollowUpAt pgtype.Timestamptz `json:"next_follow_up_at"`
+	ContactName    *string            `json:"contact_name"`
+	ContactEmail   *string            `json:"contact_email"`
+	Notes          string             `json:"notes"`
+	Tags           []string           `json:"tags"`
+	Metadata       []byte             `json:"metadata"`
+	Search         interface{}        `json:"search"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	ArchivedAt     pgtype.Timestamptz `json:"archived_at"`
+}
+
+func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationParams) (CreateApplicationRow, error) {
 	row := q.db.QueryRow(ctx, createApplication,
 		arg.UserID,
 		arg.CompanyID,
@@ -121,7 +166,7 @@ func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationPa
 		arg.Tags,
 		arg.Metadata,
 	)
-	var i Application
+	var i CreateApplicationRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -302,35 +347,82 @@ func (q *Queries) ListApplications(ctx context.Context, arg ListApplicationsPara
 }
 
 const updateApplication = `-- name: UpdateApplication :one
-UPDATE applications
-SET
-    company_id = $1,
-    role_title = $2,
-    employment_type = $3,
-    work_mode = $4,
-    location = $5,
-    job_url = $6,
-    source = $7,
-    status = $8,
-    priority = $9,
-    deadline_at = $10,
-    applied_at = $11,
-    next_follow_up_at = $12,
-    contact_name = $13,
-    contact_email = $14,
-    notes = $15,
-    tags = $16,
-    metadata = $17,
-    version = version + 1,
-    updated_at = now()
-WHERE id = $18
-  AND user_id = $19
-  AND version = $20
-  AND archived_at IS NULL
-RETURNING id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at
+WITH previous AS (
+    SELECT status
+    FROM applications
+    WHERE applications.id = $1
+      AND applications.user_id = $2
+      AND applications.version = $3
+      AND applications.archived_at IS NULL
+), updated AS (
+    UPDATE applications
+    SET
+        company_id = $4,
+        role_title = $5,
+        employment_type = $6,
+        work_mode = $7,
+        location = $8,
+        job_url = $9,
+        source = $10,
+        status = $11,
+        priority = $12,
+        deadline_at = $13,
+        applied_at = COALESCE(
+            $14::timestamptz,
+            CASE
+                WHEN $11::text = 'applied' AND applied_at IS NULL
+                THEN now()
+                ELSE applied_at
+            END
+        ),
+        next_follow_up_at = $15,
+        contact_name = $16,
+        contact_email = $17,
+        notes = $18,
+        tags = $19,
+        metadata = $20,
+        version = version + 1,
+        updated_at = now()
+    WHERE applications.id = $1
+      AND applications.user_id = $2
+      AND applications.version = $3
+      AND applications.archived_at IS NULL
+    RETURNING id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at
+), status_event AS (
+    INSERT INTO application_events (
+        user_id,
+        application_id,
+        event_type,
+        from_status,
+        to_status
+    )
+    SELECT
+        updated.user_id,
+        updated.id,
+        'status_changed',
+        previous.status,
+        updated.status
+    FROM updated
+    CROSS JOIN previous
+    WHERE previous.status IS DISTINCT FROM updated.status
+    RETURNING id
+), cancelled_reminders AS (
+    UPDATE reminders
+    SET status = 'cancelled'
+    FROM updated
+    WHERE reminders.application_id = updated.id
+      AND reminders.user_id = updated.user_id
+      AND reminders.status = 'pending'
+      AND updated.status IN ('rejected', 'withdrawn', 'archived')
+    RETURNING reminders.id
+)
+SELECT id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at FROM updated
 `
 
 type UpdateApplicationParams struct {
+	ID             pgtype.UUID        `json:"id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	Version        int32              `json:"version"`
 	CompanyID      pgtype.UUID        `json:"company_id"`
 	RoleTitle      string             `json:"role_title"`
 	EmploymentType *string            `json:"employment_type"`
@@ -348,13 +440,41 @@ type UpdateApplicationParams struct {
 	Notes          string             `json:"notes"`
 	Tags           []string           `json:"tags"`
 	Metadata       []byte             `json:"metadata"`
-	ID             pgtype.UUID        `json:"id"`
-	UserID         pgtype.UUID        `json:"user_id"`
-	Version        int32              `json:"version"`
 }
 
-func (q *Queries) UpdateApplication(ctx context.Context, arg UpdateApplicationParams) (Application, error) {
+type UpdateApplicationRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	CompanyID      pgtype.UUID        `json:"company_id"`
+	RoleTitle      string             `json:"role_title"`
+	EmploymentType *string            `json:"employment_type"`
+	WorkMode       *string            `json:"work_mode"`
+	Location       *string            `json:"location"`
+	JobUrl         *string            `json:"job_url"`
+	Source         *string            `json:"source"`
+	Status         string             `json:"status"`
+	Priority       string             `json:"priority"`
+	DateSaved      pgtype.Timestamptz `json:"date_saved"`
+	DeadlineAt     pgtype.Timestamptz `json:"deadline_at"`
+	AppliedAt      pgtype.Timestamptz `json:"applied_at"`
+	NextFollowUpAt pgtype.Timestamptz `json:"next_follow_up_at"`
+	ContactName    *string            `json:"contact_name"`
+	ContactEmail   *string            `json:"contact_email"`
+	Notes          string             `json:"notes"`
+	Tags           []string           `json:"tags"`
+	Metadata       []byte             `json:"metadata"`
+	Search         interface{}        `json:"search"`
+	Version        int32              `json:"version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	ArchivedAt     pgtype.Timestamptz `json:"archived_at"`
+}
+
+func (q *Queries) UpdateApplication(ctx context.Context, arg UpdateApplicationParams) (UpdateApplicationRow, error) {
 	row := q.db.QueryRow(ctx, updateApplication,
+		arg.ID,
+		arg.UserID,
+		arg.Version,
 		arg.CompanyID,
 		arg.RoleTitle,
 		arg.EmploymentType,
@@ -372,11 +492,8 @@ func (q *Queries) UpdateApplication(ctx context.Context, arg UpdateApplicationPa
 		arg.Notes,
 		arg.Tags,
 		arg.Metadata,
-		arg.ID,
-		arg.UserID,
-		arg.Version,
 	)
-	var i Application
+	var i UpdateApplicationRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,

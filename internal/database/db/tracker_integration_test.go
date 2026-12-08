@@ -87,6 +87,52 @@ func int32Ptr(value int32) *int32 {
 	return &value
 }
 
+func countApplicationEvents(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	applicationID pgtype.UUID,
+	eventType string,
+) int {
+	t.Helper()
+
+	var count int
+	err := pool.QueryRow(
+		ctx,
+		`SELECT count(*)
+		 FROM application_events
+		 WHERE application_id = $1 AND event_type = $2`,
+		applicationID,
+		eventType,
+	).Scan(&count)
+	if err != nil {
+		t.Fatalf("count %s application events: %v", eventType, err)
+	}
+
+	return count
+}
+
+func reminderStatus(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	reminderID pgtype.UUID,
+) string {
+	t.Helper()
+
+	var status string
+	err := pool.QueryRow(
+		ctx,
+		`SELECT status FROM reminders WHERE id = $1`,
+		reminderID,
+	).Scan(&status)
+	if err != nil {
+		t.Fatalf("read reminder status: %v", err)
+	}
+
+	return status
+}
+
 func TestApplicationsQueriesIntegration(t *testing.T) {
 	ctx, pool, queries := openTrackerTestPool(t)
 	owner := createDisposableUser(t, ctx, pool, queries, "apps-owner")

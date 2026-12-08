@@ -131,7 +131,7 @@ func (s *ApplicationService) Create(
 		Metadata:       input.Metadata,
 	})
 	if err != nil {
-		return generateddb.Application{}, fmt.Errorf("create application: %w", err)
+		return generateddb.Application{}, mapDatabaseError(fmt.Errorf("create application: %w", err))
 	}
 
 	return result, nil
@@ -275,20 +275,7 @@ func (s *ApplicationService) Update(
 	}
 
 	if err != nil {
-		return generateddb.Application{}, fmt.Errorf("update application: %w", err)
-	}
-
-	if len(input.Metadata) == 0 {
-		input.Metadata = []byte("{}")
-	} else if !json.Valid(input.Metadata) {
-		return generateddb.Application{}, fmt.Errorf(
-			"%w: metadata must contain valid JSON",
-			ErrInvalidInput,
-		)
-	}
-
-	if input.Tags == nil {
-		input.Tags = []string{}
+		return generateddb.Application{}, mapDatabaseError(fmt.Errorf("update application: %w", err))
 	}
 
 	return result, nil

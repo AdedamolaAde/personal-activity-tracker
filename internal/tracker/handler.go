@@ -155,6 +155,9 @@ func respondServiceError(w http.ResponseWriter, err error, operation string) {
 	case errors.Is(err, ErrVersionConflict):
 		writeAPIError(w, http.StatusConflict, "record was modified by another request")
 
+	case errors.Is(err, ErrConflict):
+		writeAPIError(w, http.StatusConflict, "record already exists")
+
 	default:
 		writeAPIError(w, http.StatusInternalServerError, operation+" failed")
 	}

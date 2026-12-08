@@ -60,6 +60,33 @@ func TestAuthMiddlewareInvalidSession(t *testing.T) {
 	}
 }
 
+func TestAuthMiddlewareDatabaseError(t *testing.T) {
+	sessionMock := &mockSessionRepository{
+		getErr: errors.New("database unavailable"),
+	}
+
+	sessionService := NewSessionService(sessionMock)
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("next handler should not be called")
+	})
+
+	handler := AuthMiddleware(sessionService, next)
+
+	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	request.AddCookie(&http.Cookie{
+		Name:  "session",
+		Value: "some-token",
+	})
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status 500, got %d", recorder.Code)
+	}
+}
+
 func TestAuthMiddlewareValidSession(t *testing.T) {
 	userID := pgtype.UUID{
 		Bytes: [16]byte{1},

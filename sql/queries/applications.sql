@@ -1,45 +1,62 @@
 -- name: CreateApplication :one
-INSERT INTO applications (
-    user_id,
-    company_id,
-    role_title,
-    employment_type,
-    work_mode,
-    location,
-    job_url,
-    source,
-    status,
-    priority,
-    deadline_at,
-    applied_at,
-    next_follow_up_at,
-    contact_name,
-    contact_email,
-    notes,
-    tags,
-    metadata
+WITH new_application AS (
+    INSERT INTO applications (
+        user_id,
+        company_id,
+        role_title,
+        employment_type,
+        work_mode,
+        location,
+        job_url,
+        source,
+        status,
+        priority,
+        deadline_at,
+        applied_at,
+        next_follow_up_at,
+        contact_name,
+        contact_email,
+        notes,
+        tags,
+        metadata
+    )
+    VALUES (
+        sqlc.arg(user_id),
+        sqlc.narg(company_id),
+        sqlc.arg(role_title),
+        sqlc.narg(employment_type),
+        sqlc.narg(work_mode),
+        sqlc.narg(location),
+        sqlc.narg(job_url),
+        sqlc.narg(source),
+        COALESCE(sqlc.narg(status)::text, 'saved'),
+        COALESCE(sqlc.narg(priority)::text, 'medium'),
+        sqlc.narg(deadline_at),
+        sqlc.narg(applied_at),
+        sqlc.narg(next_follow_up_at),
+        sqlc.narg(contact_name),
+        sqlc.narg(contact_email),
+        COALESCE(sqlc.narg(notes)::text, ''),
+        COALESCE(sqlc.narg(tags)::text[], '{}'::text[]),
+        COALESCE(sqlc.narg(metadata)::jsonb, '{}'::jsonb)
+    )
+    RETURNING *
+), new_event AS (
+    INSERT INTO application_events (
+        user_id,
+        application_id,
+        event_type,
+        to_status
+    )
+    SELECT
+        user_id,
+        id,
+        'created',
+        status
+    FROM new_application
+    RETURNING id
 )
-VALUES (
-    sqlc.arg(user_id),
-    sqlc.narg(company_id),
-    sqlc.arg(role_title),
-    sqlc.narg(employment_type),
-    sqlc.narg(work_mode),
-    sqlc.narg(location),
-    sqlc.narg(job_url),
-    sqlc.narg(source),
-    COALESCE(sqlc.narg(status)::text, 'saved'),
-    COALESCE(sqlc.narg(priority)::text, 'medium'),
-    sqlc.narg(deadline_at),
-    sqlc.narg(applied_at),
-    sqlc.narg(next_follow_up_at),
-    sqlc.narg(contact_name),
-    sqlc.narg(contact_email),
-    COALESCE(sqlc.narg(notes)::text, ''),
-    COALESCE(sqlc.narg(tags)::text[], '{}'::text[]),
-    COALESCE(sqlc.narg(metadata)::jsonb, '{}'::jsonb)
-)
-RETURNING *;
+SELECT * FROM new_application;
 
 
 -- name: GetApplicationByID :one
@@ -86,32 +103,76 @@ OFFSET GREATEST(sqlc.arg(page_offset)::int, 0);
 
 
 -- name: UpdateApplication :one
-UPDATE applications
-SET
-    company_id = sqlc.narg(company_id),
-    role_title = sqlc.arg(role_title),
-    employment_type = sqlc.narg(employment_type),
-    work_mode = sqlc.narg(work_mode),
-    location = sqlc.narg(location),
-    job_url = sqlc.narg(job_url),
-    source = sqlc.narg(source),
-    status = sqlc.arg(status),
-    priority = sqlc.arg(priority),
-    deadline_at = sqlc.narg(deadline_at),
-    applied_at = sqlc.narg(applied_at),
-    next_follow_up_at = sqlc.narg(next_follow_up_at),
-    contact_name = sqlc.narg(contact_name),
-    contact_email = sqlc.narg(contact_email),
-    notes = sqlc.arg(notes),
-    tags = sqlc.arg(tags),
-    metadata = sqlc.arg(metadata),
-    version = version + 1,
-    updated_at = now()
-WHERE id = sqlc.arg(id)
-  AND user_id = sqlc.arg(user_id)
-  AND version = sqlc.arg(version)
-  AND archived_at IS NULL
-RETURNING *;
+WITH previous AS (
+    SELECT status
+    FROM applications
+    WHERE applications.id = sqlc.arg(id)
+      AND applications.user_id = sqlc.arg(user_id)
+      AND applications.version = sqlc.arg(version)
+      AND applications.archived_at IS NULL
+), updated AS (
+    UPDATE applications
+    SET
+        company_id = sqlc.narg(company_id),
+        role_title = sqlc.arg(role_title),
+        employment_type = sqlc.narg(employment_type),
+        work_mode = sqlc.narg(work_mode),
+        location = sqlc.narg(location),
+        job_url = sqlc.narg(job_url),
+        source = sqlc.narg(source),
+        status = sqlc.arg(status),
+        priority = sqlc.arg(priority),
+        deadline_at = sqlc.narg(deadline_at),
+        applied_at = COALESCE(
+            sqlc.narg(applied_at)::timestamptz,
+            CASE
+                WHEN sqlc.arg(status)::text = 'applied' AND applied_at IS NULL
+                THEN now()
+                ELSE applied_at
+            END
+        ),
+        next_follow_up_at = sqlc.narg(next_follow_up_at),
+        contact_name = sqlc.narg(contact_name),
+        contact_email = sqlc.narg(contact_email),
+        notes = sqlc.arg(notes),
+        tags = sqlc.arg(tags),
+        metadata = sqlc.arg(metadata),
+        version = version + 1,
+        updated_at = now()
+    WHERE applications.id = sqlc.arg(id)
+      AND applications.user_id = sqlc.arg(user_id)
+      AND applications.version = sqlc.arg(version)
+      AND applications.archived_at IS NULL
+    RETURNING *
+), status_event AS (
+    INSERT INTO application_events (
+        user_id,
+        application_id,
+        event_type,
+        from_status,
+        to_status
+    )
+    SELECT
+        updated.user_id,
+        updated.id,
+        'status_changed',
+        previous.status,
+        updated.status
+    FROM updated
+    CROSS JOIN previous
+    WHERE previous.status IS DISTINCT FROM updated.status
+    RETURNING id
+), cancelled_reminders AS (
+    UPDATE reminders
+    SET status = 'cancelled'
+    FROM updated
+    WHERE reminders.application_id = updated.id
+      AND reminders.user_id = updated.user_id
+      AND reminders.status = 'pending'
+      AND updated.status IN ('rejected', 'withdrawn', 'archived')
+    RETURNING reminders.id
+)
+SELECT * FROM updated;
 
 
 -- name: ArchiveApplication :execrows

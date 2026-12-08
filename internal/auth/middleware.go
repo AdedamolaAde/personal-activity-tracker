@@ -30,7 +30,12 @@ func AuthMiddleware(
 
 		session, err := sessionService.Validate(r.Context(), cookie.Value)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid or expired session")
+			if errors.Is(err, ErrInvalidSession) {
+				writeError(w, http.StatusUnauthorized, "invalid or expired session")
+				return
+			}
+
+			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
 
