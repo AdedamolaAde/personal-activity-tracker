@@ -46,6 +46,10 @@ var (
 		Bytes: [16]byte{6},
 		Valid: true,
 	}
+	integrationReminderID = pgtype.UUID{
+		Bytes: [16]byte{7},
+		Valid: true,
+	}
 )
 
 const (
@@ -358,6 +362,108 @@ func (r *integrationTaskRepository) ArchiveTask(
 	return 1, nil
 }
 
+type integrationReminderRepository struct {
+	listCalled     bool
+	listUserID     pgtype.UUID
+	scheduleCalled bool
+}
+
+func (r *integrationReminderRepository) CreateReminder(
+	_ context.Context,
+	arg generateddb.CreateReminderParams,
+) (generateddb.Reminder, error) {
+	r.scheduleCalled = true
+	return generateddb.Reminder{
+		ID:            integrationReminderID,
+		UserID:        arg.UserID,
+		TaskID:        arg.TaskID,
+		ApplicationID: arg.ApplicationID,
+		RemindAt:      arg.RemindAt,
+		DeliverAfter:  arg.DeliverAfter,
+		Channel:       "in_app",
+		Status:        "pending",
+	}, nil
+}
+
+func (r *integrationReminderRepository) GetReminderByID(
+	_ context.Context,
+	arg generateddb.GetReminderByIDParams,
+) (generateddb.Reminder, error) {
+	return generateddb.Reminder{
+		ID:           arg.ID,
+		UserID:       arg.UserID,
+		RemindAt:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		DeliverAfter: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		Channel:      "in_app",
+		Status:       "sent",
+	}, nil
+}
+
+func (r *integrationReminderRepository) ListReminders(
+	_ context.Context,
+	arg generateddb.ListRemindersParams,
+) ([]generateddb.Reminder, error) {
+	r.listCalled = true
+	r.listUserID = arg.UserID
+	return []generateddb.Reminder{}, nil
+}
+
+func (r *integrationReminderRepository) AcknowledgeReminder(
+	_ context.Context,
+	arg generateddb.AcknowledgeReminderParams,
+) (generateddb.Reminder, error) {
+	return generateddb.Reminder{
+		ID:     arg.ID,
+		UserID: arg.UserID,
+		Status: "sent",
+	}, nil
+}
+
+func (r *integrationReminderRepository) CancelReminder(
+	_ context.Context,
+	arg generateddb.CancelReminderParams,
+) (generateddb.Reminder, error) {
+	return generateddb.Reminder{
+		ID:     arg.ID,
+		UserID: arg.UserID,
+		Status: "cancelled",
+	}, nil
+}
+
+func (r *integrationReminderRepository) ClaimDueReminders(
+	context.Context,
+	int32,
+) ([]generateddb.Reminder, error) {
+	return nil, nil
+}
+
+func (r *integrationReminderRepository) MarkReminderSent(
+	context.Context,
+	pgtype.UUID,
+) (int64, error) {
+	return 1, nil
+}
+
+func (r *integrationReminderRepository) MarkReminderFailed(
+	_ context.Context,
+	arg generateddb.MarkReminderFailedParams,
+) (generateddb.Reminder, error) {
+	return generateddb.Reminder{ID: arg.ID, Status: "pending"}, nil
+}
+
+func (r *integrationReminderRepository) RecoverStuckReminders(
+	context.Context,
+) (int64, error) {
+	return 0, nil
+}
+
+func (r *integrationReminderRepository) GetUserByID(
+	_ context.Context,
+	id pgtype.UUID,
+) (generateddb.User, error) {
+	return generateddb.User{ID: id, EmailReminders: false}, nil
+}
+
 type integrationActivityRepository struct {
 	listCalled   bool
 	listUserID   pgtype.UUID
@@ -414,6 +520,7 @@ type integrationTestEnvironment struct {
 	applicationRepo *integrationApplicationRepository
 	taskRepo        *integrationTaskRepository
 	activityRepo    *integrationActivityRepository
+	reminderRepo    *integrationReminderRepository
 }
 
 func newIntegrationTestEnvironment(
@@ -451,6 +558,7 @@ func newIntegrationTestEnvironment(
 	applicationRepo := &integrationApplicationRepository{}
 	taskRepo := &integrationTaskRepository{}
 	activityRepo := &integrationActivityRepository{}
+	reminderRepo := &integrationReminderRepository{}
 
 	sessionService := auth.NewSessionService(sessionRepo)
 	accessTokenService := auth.NewAccessTokenService(accessTokenRepo)
@@ -472,6 +580,8 @@ func newIntegrationTestEnvironment(
 		taskService,
 		activityService,
 	)
+	reminderService := tracker.NewReminderService(reminderRepo)
+	reminderHandler := tracker.NewReminderHandler(reminderService)
 
 	router := newRouter(
 		&APIServer{},
@@ -479,6 +589,7 @@ func newIntegrationTestEnvironment(
 		sessionService,
 		accessTokenService,
 		trackerHandler,
+		reminderHandler,
 	)
 
 	return &integrationTestEnvironment{
@@ -488,6 +599,7 @@ func newIntegrationTestEnvironment(
 		applicationRepo: applicationRepo,
 		taskRepo:        taskRepo,
 		activityRepo:    activityRepo,
+		reminderRepo:    reminderRepo,
 	}
 }
 
@@ -1502,5 +1614,135 @@ func TestRouterGetActivityRejectsMissingReadScope(t *testing.T) {
 
 	if env.activityRepo.getCalled {
 		t.Fatal("activity repository should not be called without activities:read")
+	}
+}
+
+func TestRouterListRemindersAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"reminders:read"})
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/reminders",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.reminderRepo.listCalled {
+		t.Fatal("expected reminder repository to be called")
+	}
+
+	if env.reminderRepo.listUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+}
+
+func TestRouterListRemindersRejectsMissingReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"reminders:write"})
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/reminders",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.reminderRepo.listCalled {
+		t.Fatal("reminder repository should not be called without reminders:read")
+	}
+}
+
+func TestRouterScheduleApplicationReminderAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"reminders:write"})
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/applications/"+integrationApplicationID.String()+"/reminders",
+		"",
+		integrationAccessToken,
+		`{"remind_at":"2030-01-02T03:04:05Z"}`,
+	)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusCreated,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.reminderRepo.scheduleCalled {
+		t.Fatal("expected reminder repository to be called")
+	}
+}
+
+func TestRouterScheduleApplicationReminderRejectsMissingWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"reminders:read"})
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/applications/"+integrationApplicationID.String()+"/reminders",
+		"",
+		integrationAccessToken,
+		`{"remind_at":"2030-01-02T03:04:05Z"}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.reminderRepo.scheduleCalled {
+		t.Fatal("reminder should not be scheduled without reminders:write")
+	}
+}
+
+func TestRouterCancelReminderAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"reminders:write"})
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodDelete,
+		"/api/v1/reminders/"+integrationReminderID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusNoContent,
+			response.Code,
+			response.Body.String(),
+		)
 	}
 }

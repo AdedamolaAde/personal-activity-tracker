@@ -65,6 +65,8 @@ func main() {
 		taskService,
 		activityService,
 	)
+	reminderService := tracker.NewReminderService(store)
+	reminderHandler := tracker.NewReminderHandler(reminderService)
 
 	router := newRouter(
 		api,
@@ -72,6 +74,7 @@ func main() {
 		sessionService,
 		accessTokenService,
 		trackerHandler,
+		reminderHandler,
 	)
 
 	server := &http.Server{

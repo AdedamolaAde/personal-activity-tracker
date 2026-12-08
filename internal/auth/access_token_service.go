@@ -201,6 +201,8 @@ var allowedAccessTokenScopes = map[string]struct{}{
 	"tasks:write":        {},
 	"activities:read":    {},
 	"activities:write":   {},
+	"reminders:read":     {},
+	"reminders:write":    {},
 }
 
 func normalizeAccessTokenScopes(scopes []string) []string {

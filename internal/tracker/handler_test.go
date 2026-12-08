@@ -918,3 +918,33 @@ func TestListTasksHandlerInternalError(t *testing.T) {
 		t.Fatalf("expected status 500, got %d: %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestCreateApplicationHandlerConflict(t *testing.T) {
+	applicationRepository := &applicationRepoMock{
+		createFn: func(
+			context.Context,
+			generateddb.CreateApplicationParams,
+		) (generateddb.Application, error) {
+			return generateddb.Application{}, ErrConflict
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/applications",
+		"/applications",
+		`{"role_title":"Backend Engineer"}`,
+		handler.CreateApplication,
+	)
+
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("expected status 409, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+}

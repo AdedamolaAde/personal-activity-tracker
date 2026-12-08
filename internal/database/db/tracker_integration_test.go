@@ -160,6 +160,10 @@ func TestApplicationsQueriesIntegration(t *testing.T) {
 		t.Fatalf("unexpected defaults: status=%q priority=%q version=%d", created.Status, created.Priority, created.Version)
 	}
 
+	if got := countApplicationEvents(t, ctx, pool, created.ID, "created"); got != 1 {
+		t.Fatalf("expected 1 created event, got %d", got)
+	}
+
 	// Duplicate active job URL for the same user should fail unique index applications_job_url_idx (23505).
 	_, err = queries.CreateApplication(ctx, generateddb.CreateApplicationParams{
 		UserID:    owner.ID,
@@ -236,6 +240,30 @@ func TestApplicationsQueriesIntegration(t *testing.T) {
 	if updated.Version != 2 || updated.Status != "applied" {
 		t.Fatalf("unexpected updated application: version=%d status=%q", updated.Version, updated.Status)
 	}
+	if !updated.AppliedAt.Valid {
+		t.Fatal("expected applied_at to be set when status becomes applied")
+	}
+
+	if got := countApplicationEvents(t, ctx, pool, created.ID, "status_changed"); got != 1 {
+		t.Fatalf("expected 1 status_changed event, got %d", got)
+	}
+
+	var fromStatus, toStatus string
+	err = pool.QueryRow(
+		ctx,
+		`SELECT from_status, to_status
+		 FROM application_events
+		 WHERE application_id = $1 AND event_type = 'status_changed'
+		 ORDER BY occurred_at DESC
+		 LIMIT 1`,
+		created.ID,
+	).Scan(&fromStatus, &toStatus)
+	if err != nil {
+		t.Fatalf("read status change event: %v", err)
+	}
+	if fromStatus != "saved" || toStatus != "applied" {
+		t.Fatalf("unexpected status event: %s -> %s", fromStatus, toStatus)
+	}
 
 	// Stale version fails with ErrNoRows.
 	_, err = queries.UpdateApplication(ctx, generateddb.UpdateApplicationParams{
@@ -251,6 +279,43 @@ func TestApplicationsQueriesIntegration(t *testing.T) {
 	})
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("expected pgx.ErrNoRows on stale version, got %v", err)
+	}
+
+	// Pending reminders are cancelled when an application moves to a terminal status.
+	var reminderID pgtype.UUID
+	err = pool.QueryRow(
+		ctx,
+		`INSERT INTO reminders (user_id, application_id, remind_at, deliver_after)
+		 VALUES ($1, $2, now() + interval '1 day', now())
+		 RETURNING id`,
+		owner.ID,
+		created.ID,
+	).Scan(&reminderID)
+	if err != nil {
+		t.Fatalf("create application reminder: %v", err)
+	}
+
+	_, err = queries.UpdateApplication(ctx, generateddb.UpdateApplicationParams{
+		ID:        created.ID,
+		UserID:    owner.ID,
+		RoleTitle: "Senior Backend Engineer",
+		Status:    "rejected",
+		Priority:  "high",
+		Notes:     "Not moving forward",
+		Tags:      []string{},
+		Metadata:  []byte(`{}`),
+		Version:   2,
+	})
+	if err != nil {
+		t.Fatalf("reject application: %v", err)
+	}
+
+	if got := reminderStatus(t, ctx, pool, reminderID); got != "cancelled" {
+		t.Fatalf("expected reminder to be cancelled, got %q", got)
+	}
+
+	if got := countApplicationEvents(t, ctx, pool, created.ID, "status_changed"); got != 2 {
+		t.Fatalf("expected 2 status_changed events, got %d", got)
 	}
 
 	// Cross-user archive affects 0 rows; owner archive affects 1 row.
@@ -444,6 +509,94 @@ func TestTasksQueriesIntegration(t *testing.T) {
 	})
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("expected pgx.ErrNoRows after task archive, got %v", err)
+	}
+
+	// Completing a task records exactly one completion activity and cancels its
+	// pending reminders in the same statement.
+	completionTask, err := queries.CreateTask(ctx, generateddb.CreateTaskParams{
+		UserID:      owner.ID,
+		Title:       "Ship the milestone",
+		Description: strPtr("Finish and document the release"),
+	})
+	if err != nil {
+		t.Fatalf("create completion task: %v", err)
+	}
+
+	var taskReminderID pgtype.UUID
+	err = pool.QueryRow(
+		ctx,
+		`INSERT INTO reminders (user_id, task_id, remind_at, deliver_after)
+		 VALUES ($1, $2, now() + interval '1 day', now())
+		 RETURNING id`,
+		owner.ID,
+		completionTask.ID,
+	).Scan(&taskReminderID)
+	if err != nil {
+		t.Fatalf("create task reminder: %v", err)
+	}
+
+	completed, err := queries.UpdateTask(ctx, generateddb.UpdateTaskParams{
+		ID:          completionTask.ID,
+		UserID:      owner.ID,
+		Title:       "Ship the milestone",
+		Description: "Finish and document the release",
+		Status:      "done",
+		Priority:    "high",
+		Version:     completionTask.Version,
+	})
+	if err != nil {
+		t.Fatalf("complete task: %v", err)
+	}
+	if !completed.CompletedAt.Valid {
+		t.Fatal("expected completed_at to be set when a task becomes done")
+	}
+
+	var activityCount int
+	var activitySource string
+	err = pool.QueryRow(
+		ctx,
+		`SELECT count(*), min(source)
+		 FROM activities
+		 WHERE task_id = $1`,
+		completionTask.ID,
+	).Scan(&activityCount, &activitySource)
+	if err != nil {
+		t.Fatalf("read task completion activity: %v", err)
+	}
+	if activityCount != 1 || activitySource != "task_completion" {
+		t.Fatalf("expected one task_completion activity, got count=%d source=%q", activityCount, activitySource)
+	}
+
+	if got := reminderStatus(t, ctx, pool, taskReminderID); got != "cancelled" {
+		t.Fatalf("expected task reminder to be cancelled, got %q", got)
+	}
+
+	// Updating an already completed task must not create a second activity.
+	_, err = queries.UpdateTask(ctx, generateddb.UpdateTaskParams{
+		ID:          completionTask.ID,
+		UserID:      owner.ID,
+		Title:       "Ship the milestone",
+		Description: "Finish, document, and announce the release",
+		Status:      "done",
+		Priority:    "high",
+		Version:     completed.Version,
+	})
+	if err != nil {
+		t.Fatalf("update completed task: %v", err)
+	}
+
+	err = pool.QueryRow(
+		ctx,
+		`SELECT count(*)
+		 FROM activities
+		 WHERE task_id = $1 AND source = 'task_completion'`,
+		completionTask.ID,
+	).Scan(&activityCount)
+	if err != nil {
+		t.Fatalf("count task completion activities: %v", err)
+	}
+	if activityCount != 1 {
+		t.Fatalf("expected exactly one task_completion activity, got %d", activityCount)
 	}
 }
 

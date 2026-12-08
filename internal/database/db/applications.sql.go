@@ -11,15 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const archiveApplication = `-- name: ArchiveApplication :execrows
-UPDATE applications
-SET
-    archived_at = now(),
-    updated_at = now(),
-    version = version + 1
-WHERE id = $1
-  AND user_id = $2
-  AND archived_at IS NULL
+const archiveApplication = `-- name: ArchiveApplication :one
+WITH archived AS (
+    UPDATE applications
+    SET
+        archived_at = now(),
+        updated_at = now(),
+        version = version + 1
+    WHERE applications.id = $1
+      AND applications.user_id = $2
+      AND applications.archived_at IS NULL
+    RETURNING id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at
+), cancelled_reminders AS (
+    UPDATE reminders
+    SET status = 'cancelled',
+        locked_at = NULL
+    FROM archived
+    WHERE reminders.application_id = archived.id
+      AND reminders.user_id = archived.user_id
+      AND reminders.status = 'pending'
+    RETURNING reminders.id
+)
+SELECT count(*)::bigint FROM archived
 `
 
 type ArchiveApplicationParams struct {
@@ -28,11 +41,10 @@ type ArchiveApplicationParams struct {
 }
 
 func (q *Queries) ArchiveApplication(ctx context.Context, arg ArchiveApplicationParams) (int64, error) {
-	result, err := q.db.Exec(ctx, archiveApplication, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, archiveApplication, arg.ID, arg.UserID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const createApplication = `-- name: CreateApplication :one
@@ -91,6 +103,31 @@ WITH new_application AS (
         'created',
         status
     FROM new_application
+    RETURNING id
+), new_reminders AS (
+    INSERT INTO reminders (
+        user_id,
+        application_id,
+        remind_at,
+        deliver_after,
+        channel
+    )
+    SELECT
+        application.user_id,
+        application.id,
+        application.deadline_at - make_interval(mins => offsets.offset_minutes),
+        application.deadline_at - make_interval(mins => offsets.offset_minutes),
+        CASE
+            WHEN owner.email_reminders THEN 'email'
+            ELSE 'in_app'
+        END
+    FROM new_application AS application
+    JOIN users AS owner ON owner.id = application.user_id
+    CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+        AS offsets(offset_minutes)
+    WHERE application.deadline_at IS NOT NULL
+      AND application.deadline_at - make_interval(mins => offsets.offset_minutes) > now()
+    ON CONFLICT DO NOTHING
     RETURNING id
 )
 SELECT id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at FROM new_application
@@ -348,7 +385,7 @@ func (q *Queries) ListApplications(ctx context.Context, arg ListApplicationsPara
 
 const updateApplication = `-- name: UpdateApplication :one
 WITH previous AS (
-    SELECT status
+    SELECT status, deadline_at
     FROM applications
     WHERE applications.id = $1
       AND applications.user_id = $2
@@ -408,13 +445,56 @@ WITH previous AS (
     RETURNING id
 ), cancelled_reminders AS (
     UPDATE reminders
-    SET status = 'cancelled'
+    SET status = 'cancelled',
+        locked_at = NULL
     FROM updated
     WHERE reminders.application_id = updated.id
       AND reminders.user_id = updated.user_id
       AND reminders.status = 'pending'
-      AND updated.status IN ('rejected', 'withdrawn', 'archived')
+      AND (
+          updated.status IN ('rejected', 'withdrawn', 'archived')
+          OR updated.deadline_at IS NULL
+          OR NOT EXISTS (
+              SELECT 1
+              FROM users AS owner
+              CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+                  AS offsets(offset_minutes)
+              WHERE owner.id = updated.user_id
+                AND updated.deadline_at - make_interval(mins => offsets.offset_minutes) > now()
+                AND reminders.remind_at = updated.deadline_at - make_interval(mins => offsets.offset_minutes)
+                AND reminders.channel = CASE
+                    WHEN owner.email_reminders THEN 'email'
+                    ELSE 'in_app'
+                END
+          )
+      )
     RETURNING reminders.id
+), new_reminders AS (
+    INSERT INTO reminders (
+        user_id,
+        application_id,
+        remind_at,
+        deliver_after,
+        channel
+    )
+    SELECT
+        application.user_id,
+        application.id,
+        application.deadline_at - make_interval(mins => offsets.offset_minutes),
+        application.deadline_at - make_interval(mins => offsets.offset_minutes),
+        CASE
+            WHEN owner.email_reminders THEN 'email'
+            ELSE 'in_app'
+        END
+    FROM updated AS application
+    JOIN users AS owner ON owner.id = application.user_id
+    CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+        AS offsets(offset_minutes)
+    WHERE application.deadline_at IS NOT NULL
+      AND application.status NOT IN ('rejected', 'withdrawn', 'archived')
+      AND application.deadline_at - make_interval(mins => offsets.offset_minutes) > now()
+    ON CONFLICT DO NOTHING
+    RETURNING id
 )
 SELECT id, user_id, company_id, role_title, employment_type, work_mode, location, job_url, source, status, priority, date_saved, deadline_at, applied_at, next_follow_up_at, contact_name, contact_email, notes, tags, metadata, search, version, created_at, updated_at, archived_at FROM updated
 `

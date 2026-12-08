@@ -17,6 +17,7 @@ func newRouter(
 	sessionService *auth.SessionService,
 	accessTokenService *auth.AccessTokenService,
 	trackerHandler *tracker.Handler,
+	reminderHandler *tracker.ReminderHandler,
 ) http.Handler {
 	router := chi.NewRouter()
 
@@ -128,6 +129,43 @@ func newRouter(
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("activities:write", next)
 		}).Post("/api/v1/activities", trackerHandler.CreateActivity)
+
+		// Reminders.
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("reminders:read", next)
+		}).Get("/api/v1/reminders", reminderHandler.ListReminders)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("reminders:read", next)
+		}).Get("/api/v1/reminders/{reminderID}", reminderHandler.GetReminder)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("reminders:write", next)
+		}).Post(
+			"/api/v1/applications/{applicationID}/reminders",
+			reminderHandler.ScheduleForApplication,
+		)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("reminders:write", next)
+		}).Post(
+			"/api/v1/tasks/{taskID}/reminders",
+			reminderHandler.ScheduleForTask,
+		)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("reminders:write", next)
+		}).Patch(
+			"/api/v1/reminders/{reminderID}",
+			reminderHandler.AcknowledgeReminder,
+		)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("reminders:write", next)
+		}).Delete(
+			"/api/v1/reminders/{reminderID}",
+			reminderHandler.CancelReminder,
+		)
 	})
 
 	// Health check.

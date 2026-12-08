@@ -4,8 +4,8 @@ info:
   version: 0.1.0
   description: >
     REST JSON API for authentication, personal access tokens, job applications,
-    tasks, and activity tracking. This specification documents the currently
-    implemented endpoints in cmd/api/router.go.
+    tasks, activity tracking, and reminders. This specification documents the
+    currently implemented endpoints in cmd/api/router.go.
 
 servers:
   - url: http://localhost:8080
@@ -26,6 +26,8 @@ tags:
     description: Planned work items
   - name: Activities
     description: Completed or logged work history
+  - name: Reminders
+    description: Deadline reminders, the in-app inbox, and reminder scheduling
 
 components:
   securitySchemes:
@@ -778,6 +780,113 @@ components:
           items:
             type: string
 
+    ReminderChannel:
+      type: string
+      enum:
+        - in_app
+        - email
+
+    ReminderStatus:
+      type: string
+      enum:
+        - pending
+        - processing
+        - sent
+        - failed
+        - cancelled
+
+    ScheduleReminderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - remind_at
+      properties:
+        remind_at:
+          type: string
+          format: date-time
+        deliver_after:
+          type: string
+          format: date-time
+          nullable: true
+          description: >
+            Defaults to `remind_at`. The worker never delivers before this
+            time.
+        channel:
+          allOf:
+            - $ref: "#/components/schemas/ReminderChannel"
+          nullable: true
+          description: >
+            Defaults to `email` when the account has email reminders enabled,
+            otherwise `in_app`.
+
+    AcknowledgeReminderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - acknowledged
+      properties:
+        acknowledged:
+          type: boolean
+          enum: [true]
+
+    Reminder:
+      type: object
+      required:
+        - id
+        - task_id
+        - application_id
+        - remind_at
+        - deliver_after
+        - channel
+        - status
+        - attempts
+        - sent_at
+        - acknowledged_at
+        - last_error
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+          nullable: true
+        application_id:
+          type: string
+          format: uuid
+          nullable: true
+        remind_at:
+          type: string
+          format: date-time
+          nullable: true
+        deliver_after:
+          type: string
+          format: date-time
+          nullable: true
+        channel:
+          $ref: "#/components/schemas/ReminderChannel"
+        status:
+          $ref: "#/components/schemas/ReminderStatus"
+        attempts:
+          type: integer
+          format: int32
+        sent_at:
+          type: string
+          format: date-time
+          nullable: true
+        acknowledged_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_error:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+
   parameters:
     LimitParam:
       name: limit
@@ -796,6 +905,13 @@ components:
         format: int32
         minimum: 0
         default: 0
+    ReminderIDParam:
+      name: reminderID
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
 
   responses:
     BadRequest:
@@ -1111,6 +1227,10 @@ paths:
     post:
       tags: [Applications]
       summary: Create an application (`applications:write` for Bearer tokens)
+      description: >
+        Creates the application, records a `created` event, and schedules
+        default reminders from the user's reminder offsets when `deadline_at`
+        is in the future.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -1133,6 +1253,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1170,6 +1294,12 @@ paths:
     put:
       tags: [Applications]
       summary: Update an application with optimistic concurrency (`applications:write` for Bearer tokens)
+      description: >
+        Replaces the application fields, increments `version`, appends a
+        `status_changed` event when the status changes, sets `applied_at` when
+        the application first becomes `applied`, regenerates deadline reminders
+        when `deadline_at` moves, and cancels pending reminders when the status
+        becomes `rejected`, `withdrawn`, or `archived`.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -1208,6 +1338,8 @@ paths:
     delete:
       tags: [Applications]
       summary: Archive an application (`applications:write` for Bearer tokens)
+      description: >
+        Archives the application and cancels its pending reminders.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -1290,6 +1422,9 @@ paths:
     post:
       tags: [Tasks]
       summary: Create a task (`tasks:write` for Bearer tokens)
+      description: >
+        Creates the task and schedules default reminders from the user's
+        reminder offsets when `due_at` is in the future.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -1312,6 +1447,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1349,6 +1486,12 @@ paths:
     put:
       tags: [Tasks]
       summary: Update a task with optimistic concurrency (`tasks:write` for Bearer tokens)
+      description: >
+        Replaces the task fields and increments `version`. Moving the task to
+        `done` sets `completed_at`, creates exactly one `task_completion`
+        activity, and cancels pending reminders. Moving it to `cancelled` also
+        cancels pending reminders. Moving `due_at` regenerates future
+        reminders.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -1387,6 +1530,8 @@ paths:
     delete:
       tags: [Tasks]
       summary: Archive a task (`tasks:write` for Bearer tokens)
+      description: >
+        Archives the task and cancels its pending reminders.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -1491,6 +1636,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1523,5 +1672,240 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/reminders:
+    get:
+      tags: [Reminders]
+      summary: List reminders, including the in-app inbox (`reminders:read` for Bearer tokens)
+      description: >
+        Returns reminders ordered by `remind_at`. Use `unread=true` for the
+        in-app inbox, which contains `sent` reminders that have not been
+        acknowledged.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ReminderStatus"
+        - name: channel
+          in: query
+          schema:
+            $ref: "#/components/schemas/ReminderChannel"
+        - name: application_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: task_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: unread
+          in: query
+          schema:
+            type: boolean
+        - name: remind_from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: remind_to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: Matching reminders.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Reminder"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/reminders/{reminderID}:
+    get:
+      tags: [Reminders]
+      summary: Get a reminder by ID (`reminders:read` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReminderIDParam"
+      responses:
+        "200":
+          description: Reminder details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reminder"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Reminders]
+      summary: Acknowledge a delivered reminder (`reminders:write` for Bearer tokens)
+      description: >
+        Only a `sent` reminder can be acknowledged. Acknowledging removes it
+        from the unread in-app inbox.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReminderIDParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcknowledgeReminderRequest"
+      responses:
+        "200":
+          description: Reminder acknowledged.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reminder"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Reminders]
+      summary: Cancel an unsent reminder (`reminders:write` for Bearer tokens)
+      description: >
+        Cancels a `pending` or `processing` reminder. Delivered reminders are
+        left unchanged.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReminderIDParam"
+      responses:
+        "204":
+          description: Reminder cancelled.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/applications/{applicationID}/reminders:
+    post:
+      tags: [Reminders]
+      summary: Schedule a reminder for an application (`reminders:write` for Bearer tokens)
+      description: >
+        Creates a reminder linked to an application. The composite foreign key
+        ensures the application belongs to the authenticated user.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: applicationID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleReminderRequest"
+      responses:
+        "201":
+          description: Reminder scheduled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reminder"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/tasks/{taskID}/reminders:
+    post:
+      tags: [Reminders]
+      summary: Schedule a reminder for a task (`reminders:write` for Bearer tokens)
+      description: >
+        Creates a reminder linked to a task. The composite foreign key ensures
+        the task belongs to the authenticated user.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: taskID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleReminderRequest"
+      responses:
+        "201":
+          description: Reminder scheduled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reminder"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type applicationRepoMock struct {
@@ -78,4 +79,87 @@ func (m *activityRepoMock) GetActivityByID(ctx context.Context, p generateddb.Ge
 
 func (m *activityRepoMock) ListActivities(ctx context.Context, p generateddb.ListActivitiesParams) ([]generateddb.Activity, error) {
 	return m.listFn(ctx, p)
+}
+
+type reminderRepoMock struct {
+	createFn  func(context.Context, generateddb.CreateReminderParams) (generateddb.Reminder, error)
+	getFn     func(context.Context, generateddb.GetReminderByIDParams) (generateddb.Reminder, error)
+	listFn    func(context.Context, generateddb.ListRemindersParams) ([]generateddb.Reminder, error)
+	ackFn     func(context.Context, generateddb.AcknowledgeReminderParams) (generateddb.Reminder, error)
+	cancelFn  func(context.Context, generateddb.CancelReminderParams) (generateddb.Reminder, error)
+	claimFn   func(context.Context, int32) ([]generateddb.Reminder, error)
+	sentFn    func(context.Context, pgtype.UUID) (int64, error)
+	failedFn  func(context.Context, generateddb.MarkReminderFailedParams) (generateddb.Reminder, error)
+	recoverFn func(context.Context) (int64, error)
+	userFn    func(context.Context, pgtype.UUID) (generateddb.User, error)
+}
+
+func (m *reminderRepoMock) CreateReminder(ctx context.Context, p generateddb.CreateReminderParams) (generateddb.Reminder, error) {
+	if m.createFn == nil {
+		return generateddb.Reminder{}, nil
+	}
+	return m.createFn(ctx, p)
+}
+
+func (m *reminderRepoMock) GetReminderByID(ctx context.Context, p generateddb.GetReminderByIDParams) (generateddb.Reminder, error) {
+	if m.getFn == nil {
+		return generateddb.Reminder{}, nil
+	}
+	return m.getFn(ctx, p)
+}
+
+func (m *reminderRepoMock) ListReminders(ctx context.Context, p generateddb.ListRemindersParams) ([]generateddb.Reminder, error) {
+	if m.listFn == nil {
+		return nil, nil
+	}
+	return m.listFn(ctx, p)
+}
+
+func (m *reminderRepoMock) AcknowledgeReminder(ctx context.Context, p generateddb.AcknowledgeReminderParams) (generateddb.Reminder, error) {
+	if m.ackFn == nil {
+		return generateddb.Reminder{}, nil
+	}
+	return m.ackFn(ctx, p)
+}
+
+func (m *reminderRepoMock) CancelReminder(ctx context.Context, p generateddb.CancelReminderParams) (generateddb.Reminder, error) {
+	if m.cancelFn == nil {
+		return generateddb.Reminder{}, nil
+	}
+	return m.cancelFn(ctx, p)
+}
+
+func (m *reminderRepoMock) ClaimDueReminders(ctx context.Context, batchSize int32) ([]generateddb.Reminder, error) {
+	if m.claimFn == nil {
+		return nil, nil
+	}
+	return m.claimFn(ctx, batchSize)
+}
+
+func (m *reminderRepoMock) MarkReminderSent(ctx context.Context, id pgtype.UUID) (int64, error) {
+	if m.sentFn == nil {
+		return 1, nil
+	}
+	return m.sentFn(ctx, id)
+}
+
+func (m *reminderRepoMock) MarkReminderFailed(ctx context.Context, p generateddb.MarkReminderFailedParams) (generateddb.Reminder, error) {
+	if m.failedFn == nil {
+		return generateddb.Reminder{}, nil
+	}
+	return m.failedFn(ctx, p)
+}
+
+func (m *reminderRepoMock) RecoverStuckReminders(ctx context.Context) (int64, error) {
+	if m.recoverFn == nil {
+		return 0, nil
+	}
+	return m.recoverFn(ctx)
+}
+
+func (m *reminderRepoMock) GetUserByID(ctx context.Context, id pgtype.UUID) (generateddb.User, error) {
+	if m.userFn == nil {
+		return generateddb.User{ID: id}, nil
+	}
+	return m.userFn(ctx, id)
 }

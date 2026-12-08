@@ -11,15 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const archiveTask = `-- name: ArchiveTask :execrows
-UPDATE tasks
-SET
-    archived_at = now(),
-    updated_at = now(),
-    version = version + 1
-WHERE id = $1
-  AND user_id = $2
-  AND archived_at IS NULL
+const archiveTask = `-- name: ArchiveTask :one
+WITH archived AS (
+    UPDATE tasks
+    SET
+        archived_at = now(),
+        updated_at = now(),
+        version = version + 1
+    WHERE tasks.id = $1
+      AND tasks.user_id = $2
+      AND tasks.archived_at IS NULL
+    RETURNING id, user_id, project_id, application_id, title, description, status, priority, due_at, started_at, completed_at, version, created_at, updated_at, archived_at
+), cancelled_reminders AS (
+    UPDATE reminders
+    SET status = 'cancelled',
+        locked_at = NULL
+    FROM archived
+    WHERE reminders.task_id = archived.id
+      AND reminders.user_id = archived.user_id
+      AND reminders.status = 'pending'
+    RETURNING reminders.id
+)
+SELECT count(*)::bigint FROM archived
 `
 
 type ArchiveTaskParams struct {
@@ -28,35 +41,62 @@ type ArchiveTaskParams struct {
 }
 
 func (q *Queries) ArchiveTask(ctx context.Context, arg ArchiveTaskParams) (int64, error) {
-	result, err := q.db.Exec(ctx, archiveTask, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, archiveTask, arg.ID, arg.UserID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const createTask = `-- name: CreateTask :one
-INSERT INTO tasks (
-    user_id,
-    project_id,
-    application_id,
-    title,
-    description,
-    status,
-    priority,
-    due_at
+WITH new_task AS (
+    INSERT INTO tasks (
+        user_id,
+        project_id,
+        application_id,
+        title,
+        description,
+        status,
+        priority,
+        due_at
+    )
+    VALUES (
+        $1,
+        $2,
+        $3,
+        $4,
+        COALESCE($5::text, ''),
+        COALESCE($6::text, 'todo'),
+        COALESCE($7::text, 'medium'),
+        $8
+    )
+    RETURNING id, user_id, project_id, application_id, title, description, status, priority, due_at, started_at, completed_at, version, created_at, updated_at, archived_at
+), new_reminders AS (
+    INSERT INTO reminders (
+        user_id,
+        task_id,
+        remind_at,
+        deliver_after,
+        channel
+    )
+    SELECT
+        task.user_id,
+        task.id,
+        task.due_at - make_interval(mins => offsets.offset_minutes),
+        task.due_at - make_interval(mins => offsets.offset_minutes),
+        CASE
+            WHEN owner.email_reminders THEN 'email'
+            ELSE 'in_app'
+        END
+    FROM new_task AS task
+    JOIN users AS owner ON owner.id = task.user_id
+    CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+        AS offsets(offset_minutes)
+    WHERE task.due_at IS NOT NULL
+      AND task.due_at - make_interval(mins => offsets.offset_minutes) > now()
+    ON CONFLICT DO NOTHING
+    RETURNING id
 )
-VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    COALESCE($5::text, ''),
-    COALESCE($6::text, 'todo'),
-    COALESCE($7::text, 'medium'),
-    $8
-)
-RETURNING id, user_id, project_id, application_id, title, description, status, priority, due_at, started_at, completed_at, version, created_at, updated_at, archived_at
+SELECT id, user_id, project_id, application_id, title, description, status, priority, due_at, started_at, completed_at, version, created_at, updated_at, archived_at FROM new_task
 `
 
 type CreateTaskParams struct {
@@ -70,7 +110,25 @@ type CreateTaskParams struct {
 	DueAt         pgtype.Timestamptz `json:"due_at"`
 }
 
-func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error) {
+type CreateTaskRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
+	ApplicationID pgtype.UUID        `json:"application_id"`
+	Title         string             `json:"title"`
+	Description   string             `json:"description"`
+	Status        string             `json:"status"`
+	Priority      string             `json:"priority"`
+	DueAt         pgtype.Timestamptz `json:"due_at"`
+	StartedAt     pgtype.Timestamptz `json:"started_at"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	Version       int32              `json:"version"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	ArchivedAt    pgtype.Timestamptz `json:"archived_at"`
+}
+
+func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (CreateTaskRow, error) {
 	row := q.db.QueryRow(ctx, createTask,
 		arg.UserID,
 		arg.ProjectID,
@@ -81,7 +139,7 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, e
 		arg.Priority,
 		arg.DueAt,
 	)
-	var i Task
+	var i CreateTaskRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -245,14 +303,13 @@ WITH updated AS (
         priority = $6,
         due_at = $7,
         started_at = $8,
-        completed_at = COALESCE(
-            $9::timestamptz,
-            CASE
-                WHEN $5::text = 'done' AND completed_at IS NULL
-                THEN now()
-                ELSE completed_at
-            END
-        ),
+        completed_at = CASE
+            WHEN $9::timestamptz IS NOT NULL
+                THEN $9::timestamptz
+            WHEN $5::text = 'done'
+                THEN COALESCE(completed_at, now())
+            ELSE NULL
+        END,
         version = version + 1,
         updated_at = now()
     WHERE tasks.id = $10
@@ -288,13 +345,56 @@ WITH updated AS (
     RETURNING id
 ), cancelled_reminders AS (
     UPDATE reminders
-    SET status = 'cancelled'
+    SET status = 'cancelled',
+        locked_at = NULL
     FROM updated
     WHERE reminders.task_id = updated.id
       AND reminders.user_id = updated.user_id
       AND reminders.status = 'pending'
-      AND updated.status IN ('done', 'cancelled')
+      AND (
+          updated.status IN ('done', 'cancelled')
+          OR updated.due_at IS NULL
+          OR NOT EXISTS (
+              SELECT 1
+              FROM users AS owner
+              CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+                  AS offsets(offset_minutes)
+              WHERE owner.id = updated.user_id
+                AND updated.due_at - make_interval(mins => offsets.offset_minutes) > now()
+                AND reminders.remind_at = updated.due_at - make_interval(mins => offsets.offset_minutes)
+                AND reminders.channel = CASE
+                    WHEN owner.email_reminders THEN 'email'
+                    ELSE 'in_app'
+                END
+          )
+      )
     RETURNING reminders.id
+), new_reminders AS (
+    INSERT INTO reminders (
+        user_id,
+        task_id,
+        remind_at,
+        deliver_after,
+        channel
+    )
+    SELECT
+        task.user_id,
+        task.id,
+        task.due_at - make_interval(mins => offsets.offset_minutes),
+        task.due_at - make_interval(mins => offsets.offset_minutes),
+        CASE
+            WHEN owner.email_reminders THEN 'email'
+            ELSE 'in_app'
+        END
+    FROM updated AS task
+    JOIN users AS owner ON owner.id = task.user_id
+    CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+        AS offsets(offset_minutes)
+    WHERE task.due_at IS NOT NULL
+      AND task.status NOT IN ('done', 'cancelled')
+      AND task.due_at - make_interval(mins => offsets.offset_minutes) > now()
+    ON CONFLICT DO NOTHING
+    RETURNING id
 )
 SELECT id, user_id, project_id, application_id, title, description, status, priority, due_at, started_at, completed_at, version, created_at, updated_at, archived_at FROM updated
 `

@@ -55,6 +55,31 @@ WITH new_application AS (
         status
     FROM new_application
     RETURNING id
+), new_reminders AS (
+    INSERT INTO reminders (
+        user_id,
+        application_id,
+        remind_at,
+        deliver_after,
+        channel
+    )
+    SELECT
+        application.user_id,
+        application.id,
+        application.deadline_at - make_interval(mins => offsets.offset_minutes),
+        application.deadline_at - make_interval(mins => offsets.offset_minutes),
+        CASE
+            WHEN owner.email_reminders THEN 'email'
+            ELSE 'in_app'
+        END
+    FROM new_application AS application
+    JOIN users AS owner ON owner.id = application.user_id
+    CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+        AS offsets(offset_minutes)
+    WHERE application.deadline_at IS NOT NULL
+      AND application.deadline_at - make_interval(mins => offsets.offset_minutes) > now()
+    ON CONFLICT DO NOTHING
+    RETURNING id
 )
 SELECT * FROM new_application;
 
@@ -104,7 +129,7 @@ OFFSET GREATEST(sqlc.arg(page_offset)::int, 0);
 
 -- name: UpdateApplication :one
 WITH previous AS (
-    SELECT status
+    SELECT status, deadline_at
     FROM applications
     WHERE applications.id = sqlc.arg(id)
       AND applications.user_id = sqlc.arg(user_id)
@@ -164,23 +189,79 @@ WITH previous AS (
     RETURNING id
 ), cancelled_reminders AS (
     UPDATE reminders
-    SET status = 'cancelled'
+    SET status = 'cancelled',
+        locked_at = NULL
     FROM updated
     WHERE reminders.application_id = updated.id
       AND reminders.user_id = updated.user_id
       AND reminders.status = 'pending'
-      AND updated.status IN ('rejected', 'withdrawn', 'archived')
+      AND (
+          updated.status IN ('rejected', 'withdrawn', 'archived')
+          OR updated.deadline_at IS NULL
+          OR NOT EXISTS (
+              SELECT 1
+              FROM users AS owner
+              CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+                  AS offsets(offset_minutes)
+              WHERE owner.id = updated.user_id
+                AND updated.deadline_at - make_interval(mins => offsets.offset_minutes) > now()
+                AND reminders.remind_at = updated.deadline_at - make_interval(mins => offsets.offset_minutes)
+                AND reminders.channel = CASE
+                    WHEN owner.email_reminders THEN 'email'
+                    ELSE 'in_app'
+                END
+          )
+      )
     RETURNING reminders.id
+), new_reminders AS (
+    INSERT INTO reminders (
+        user_id,
+        application_id,
+        remind_at,
+        deliver_after,
+        channel
+    )
+    SELECT
+        application.user_id,
+        application.id,
+        application.deadline_at - make_interval(mins => offsets.offset_minutes),
+        application.deadline_at - make_interval(mins => offsets.offset_minutes),
+        CASE
+            WHEN owner.email_reminders THEN 'email'
+            ELSE 'in_app'
+        END
+    FROM updated AS application
+    JOIN users AS owner ON owner.id = application.user_id
+    CROSS JOIN LATERAL unnest(owner.reminder_offsets_minutes)
+        AS offsets(offset_minutes)
+    WHERE application.deadline_at IS NOT NULL
+      AND application.status NOT IN ('rejected', 'withdrawn', 'archived')
+      AND application.deadline_at - make_interval(mins => offsets.offset_minutes) > now()
+    ON CONFLICT DO NOTHING
+    RETURNING id
 )
 SELECT * FROM updated;
 
 
--- name: ArchiveApplication :execrows
-UPDATE applications
-SET
-    archived_at = now(),
-    updated_at = now(),
-    version = version + 1
-WHERE id = sqlc.arg(id)
-  AND user_id = sqlc.arg(user_id)
-  AND archived_at IS NULL;
+-- name: ArchiveApplication :one
+WITH archived AS (
+    UPDATE applications
+    SET
+        archived_at = now(),
+        updated_at = now(),
+        version = version + 1
+    WHERE applications.id = sqlc.arg(id)
+      AND applications.user_id = sqlc.arg(user_id)
+      AND applications.archived_at IS NULL
+    RETURNING *
+), cancelled_reminders AS (
+    UPDATE reminders
+    SET status = 'cancelled',
+        locked_at = NULL
+    FROM archived
+    WHERE reminders.application_id = archived.id
+      AND reminders.user_id = archived.user_id
+      AND reminders.status = 'pending'
+    RETURNING reminders.id
+)
+SELECT count(*)::bigint FROM archived;

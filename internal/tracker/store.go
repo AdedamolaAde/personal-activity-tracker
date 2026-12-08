@@ -35,6 +35,14 @@ func (s *Store) UpdateApplication(
 	return generateddb.Application(row), err
 }
 
+func (s *Store) CreateTask(
+	ctx context.Context,
+	arg generateddb.CreateTaskParams,
+) (generateddb.Task, error) {
+	row, err := s.Queries.CreateTask(ctx, arg)
+	return generateddb.Task(row), err
+}
+
 func (s *Store) UpdateTask(
 	ctx context.Context,
 	arg generateddb.UpdateTaskParams,
