@@ -34,6 +34,18 @@ var (
 		Bytes: [16]byte{3},
 		Valid: true,
 	}
+	integrationApplicationID = pgtype.UUID{
+		Bytes: [16]byte{4},
+		Valid: true,
+	}
+	integrationTaskID = pgtype.UUID{
+		Bytes: [16]byte{5},
+		Valid: true,
+	}
+	integrationActivityID = pgtype.UUID{
+		Bytes: [16]byte{6},
+		Valid: true,
+	}
 )
 
 const (
@@ -178,6 +190,19 @@ type integrationApplicationRepository struct {
 	listCalled   bool
 	listUserID   pgtype.UUID
 	createCalled bool
+
+	getCalled bool
+	getID     pgtype.UUID
+	getUserID pgtype.UUID
+
+	updateCalled  bool
+	updateID      pgtype.UUID
+	updateUserID  pgtype.UUID
+	updateVersion int32
+
+	archiveCalled bool
+	archiveID     pgtype.UUID
+	archiveUserID pgtype.UUID
 }
 
 func (r *integrationApplicationRepository) CreateApplication(
@@ -189,10 +214,23 @@ func (r *integrationApplicationRepository) CreateApplication(
 }
 
 func (r *integrationApplicationRepository) GetApplicationByID(
-	context.Context,
-	generateddb.GetApplicationByIDParams,
+	_ context.Context,
+	arg generateddb.GetApplicationByIDParams,
 ) (generateddb.Application, error) {
-	return generateddb.Application{}, pgx.ErrNoRows
+	r.getCalled = true
+	r.getID = arg.ID
+	r.getUserID = arg.UserID
+
+	return generateddb.Application{
+		ID:        arg.ID,
+		UserID:    arg.UserID,
+		RoleTitle: "Backend Developer",
+		Status:    "preparing",
+		Priority:  "high",
+		Metadata:  []byte("{}"),
+		Tags:      []string{},
+		Version:   1,
+	}, nil
 }
 
 func (r *integrationApplicationRepository) ListApplications(
@@ -205,16 +243,34 @@ func (r *integrationApplicationRepository) ListApplications(
 }
 
 func (r *integrationApplicationRepository) UpdateApplication(
-	context.Context,
-	generateddb.UpdateApplicationParams,
+	_ context.Context,
+	arg generateddb.UpdateApplicationParams,
 ) (generateddb.Application, error) {
-	return generateddb.Application{}, nil
+	r.updateCalled = true
+	r.updateID = arg.ID
+	r.updateUserID = arg.UserID
+	r.updateVersion = arg.Version
+
+	return generateddb.Application{
+		ID:        arg.ID,
+		UserID:    arg.UserID,
+		RoleTitle: "Backend Developer",
+		Status:    "preparing",
+		Priority:  "high",
+		Metadata:  []byte("{}"),
+		Tags:      []string{},
+		Version:   arg.Version,
+	}, nil
 }
 
 func (r *integrationApplicationRepository) ArchiveApplication(
-	context.Context,
-	generateddb.ArchiveApplicationParams,
+	_ context.Context,
+	arg generateddb.ArchiveApplicationParams,
 ) (int64, error) {
+	r.archiveCalled = true
+	r.archiveID = arg.ID
+	r.archiveUserID = arg.UserID
+
 	return 1, nil
 }
 
@@ -222,6 +278,19 @@ type integrationTaskRepository struct {
 	listCalled   bool
 	listUserID   pgtype.UUID
 	createCalled bool
+
+	getCalled bool
+	getID     pgtype.UUID
+	getUserID pgtype.UUID
+
+	updateCalled  bool
+	updateID      pgtype.UUID
+	updateUserID  pgtype.UUID
+	updateVersion int32
+
+	archiveCalled bool
+	archiveID     pgtype.UUID
+	archiveUserID pgtype.UUID
 }
 
 func (r *integrationTaskRepository) CreateTask(
@@ -233,10 +302,21 @@ func (r *integrationTaskRepository) CreateTask(
 }
 
 func (r *integrationTaskRepository) GetTaskByID(
-	context.Context,
-	generateddb.GetTaskByIDParams,
+	_ context.Context,
+	arg generateddb.GetTaskByIDParams,
 ) (generateddb.Task, error) {
-	return generateddb.Task{}, pgx.ErrNoRows
+	r.getCalled = true
+	r.getID = arg.ID
+	r.getUserID = arg.UserID
+
+	return generateddb.Task{
+		ID:       arg.ID,
+		UserID:   arg.UserID,
+		Title:    "Integration test task",
+		Status:   "todo",
+		Priority: "high",
+		Version:  1,
+	}, nil
 }
 
 func (r *integrationTaskRepository) ListTasks(
@@ -249,16 +329,32 @@ func (r *integrationTaskRepository) ListTasks(
 }
 
 func (r *integrationTaskRepository) UpdateTask(
-	context.Context,
-	generateddb.UpdateTaskParams,
+	_ context.Context,
+	arg generateddb.UpdateTaskParams,
 ) (generateddb.Task, error) {
-	return generateddb.Task{}, nil
+	r.updateCalled = true
+	r.updateID = arg.ID
+	r.updateUserID = arg.UserID
+	r.updateVersion = arg.Version
+
+	return generateddb.Task{
+		ID:       arg.ID,
+		UserID:   arg.UserID,
+		Title:    arg.Title,
+		Status:   arg.Status,
+		Priority: arg.Priority,
+		Version:  arg.Version,
+	}, nil
 }
 
 func (r *integrationTaskRepository) ArchiveTask(
-	context.Context,
-	generateddb.ArchiveTaskParams,
+	_ context.Context,
+	arg generateddb.ArchiveTaskParams,
 ) (int64, error) {
+	r.archiveCalled = true
+	r.archiveID = arg.ID
+	r.archiveUserID = arg.UserID
+
 	return 1, nil
 }
 
@@ -266,6 +362,10 @@ type integrationActivityRepository struct {
 	listCalled   bool
 	listUserID   pgtype.UUID
 	createCalled bool
+
+	getCalled bool
+	getID     pgtype.UUID
+	getUserID pgtype.UUID
 }
 
 func (r *integrationActivityRepository) CreateActivity(
@@ -277,10 +377,21 @@ func (r *integrationActivityRepository) CreateActivity(
 }
 
 func (r *integrationActivityRepository) GetActivityByID(
-	context.Context,
-	generateddb.GetActivityByIDParams,
+	_ context.Context,
+	arg generateddb.GetActivityByIDParams,
 ) (generateddb.Activity, error) {
-	return generateddb.Activity{}, pgx.ErrNoRows
+	r.getCalled = true
+	r.getID = arg.ID
+	r.getUserID = arg.UserID
+
+	return generateddb.Activity{
+		ID:           arg.ID,
+		UserID:       arg.UserID,
+		Title:        "Integration test activity",
+		ActivityType: "learning",
+		Source:       "manual",
+		Tags:         []string{},
+	}, nil
 }
 
 func (r *integrationActivityRepository) ListActivities(
@@ -582,6 +693,211 @@ func TestRouterRejectsWriteWithReadOnlyAccessToken(t *testing.T) {
 	}
 }
 
+func TestRouterGetApplicationAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/applications/"+integrationApplicationID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.applicationRepo.getCalled {
+		t.Fatal("expected application repository to be called")
+	}
+
+	if env.applicationRepo.getID != integrationApplicationID {
+		t.Fatal("expected application ID to reach repository")
+	}
+
+	if env.applicationRepo.getUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+}
+
+func TestRouterGetApplicationRejectsMissingReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/applications/"+integrationApplicationID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.applicationRepo.getCalled {
+		t.Fatal("application repository should not be called without read scope")
+	}
+}
+
+func TestRouterUpdateApplicationAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPut,
+		"/api/v1/applications/"+integrationApplicationID.String(),
+		"",
+		integrationAccessToken,
+		`{"role_title":"Backend Developer","status":"preparing","priority":"high","version":1}`,
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.applicationRepo.updateCalled {
+		t.Fatal("expected application repository to be called")
+	}
+
+	if env.applicationRepo.updateID != integrationApplicationID {
+		t.Fatal("expected application ID to reach repository")
+	}
+
+	if env.applicationRepo.updateUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+
+	if env.applicationRepo.updateVersion != 1 {
+		t.Fatalf(
+			"expected version 1 to reach repository, got %d",
+			env.applicationRepo.updateVersion,
+		)
+	}
+}
+
+func TestRouterUpdateApplicationRejectsMissingWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPut,
+		"/api/v1/applications/"+integrationApplicationID.String(),
+		"",
+		integrationAccessToken,
+		`{"role_title":"Backend Developer","status":"preparing","priority":"high","version":1}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.applicationRepo.updateCalled {
+		t.Fatal("application should not be updated without write scope")
+	}
+}
+
+func TestRouterArchiveApplicationAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodDelete,
+		"/api/v1/applications/"+integrationApplicationID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusNoContent,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.applicationRepo.archiveCalled {
+		t.Fatal("expected application repository to be called")
+	}
+
+	if env.applicationRepo.archiveID != integrationApplicationID {
+		t.Fatal("expected application ID to reach repository")
+	}
+
+	if env.applicationRepo.archiveUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+}
+
+func TestRouterArchiveApplicationRejectsMissingWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodDelete,
+		"/api/v1/applications/"+integrationApplicationID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.applicationRepo.archiveCalled {
+		t.Fatal("application should not be archived without write scope")
+	}
+}
+
 func TestRouterInvalidAccessTokenDoesNotFallbackToSession(t *testing.T) {
 	env := newIntegrationTestEnvironment(
 		t,
@@ -795,6 +1111,211 @@ func TestRouterTasksRejectsWriteWithReadOnlyScope(t *testing.T) {
 	}
 }
 
+func TestRouterGetTaskAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/tasks/"+integrationTaskID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.taskRepo.getCalled {
+		t.Fatal("expected task repository to be called")
+	}
+
+	if env.taskRepo.getID != integrationTaskID {
+		t.Fatal("expected task ID to reach repository")
+	}
+
+	if env.taskRepo.getUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+}
+
+func TestRouterGetTaskRejectsMissingReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/tasks/"+integrationTaskID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.taskRepo.getCalled {
+		t.Fatal("task repository should not be called without tasks:read")
+	}
+}
+
+func TestRouterUpdateTaskAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPut,
+		"/api/v1/tasks/"+integrationTaskID.String(),
+		"",
+		integrationAccessToken,
+		`{"title":"Updated task","status":"in_progress","priority":"high","version":1}`,
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.taskRepo.updateCalled {
+		t.Fatal("expected task repository to be called")
+	}
+
+	if env.taskRepo.updateID != integrationTaskID {
+		t.Fatal("expected task ID to reach repository")
+	}
+
+	if env.taskRepo.updateUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+
+	if env.taskRepo.updateVersion != 1 {
+		t.Fatalf(
+			"expected version 1 to reach repository, got %d",
+			env.taskRepo.updateVersion,
+		)
+	}
+}
+
+func TestRouterUpdateTaskRejectsMissingWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPut,
+		"/api/v1/tasks/"+integrationTaskID.String(),
+		"",
+		integrationAccessToken,
+		`{"title":"Updated task","status":"in_progress","priority":"high","version":1}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.taskRepo.updateCalled {
+		t.Fatal("task should not be updated without tasks:write")
+	}
+}
+
+func TestRouterArchiveTaskAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodDelete,
+		"/api/v1/tasks/"+integrationTaskID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusNoContent,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.taskRepo.archiveCalled {
+		t.Fatal("expected task repository to be called")
+	}
+
+	if env.taskRepo.archiveID != integrationTaskID {
+		t.Fatal("expected task ID to reach repository")
+	}
+
+	if env.taskRepo.archiveUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+}
+
+func TestRouterArchiveTaskRejectsMissingWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"tasks:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodDelete,
+		"/api/v1/tasks/"+integrationTaskID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.taskRepo.archiveCalled {
+		t.Fatal("task should not be archived without tasks:write")
+	}
+}
+
 // -----------------------------------------------------------------------------
 // Activity route integration tests
 // -----------------------------------------------------------------------------
@@ -915,5 +1436,71 @@ func TestRouterActivitiesRejectsWriteWithReadOnlyScope(t *testing.T) {
 
 	if env.activityRepo.createCalled {
 		t.Fatal("activity should not be created without activities:write")
+	}
+}
+
+func TestRouterGetActivityAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"activities:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/activities/"+integrationActivityID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.activityRepo.getCalled {
+		t.Fatal("expected activity repository to be called")
+	}
+
+	if env.activityRepo.getID != integrationActivityID {
+		t.Fatal("expected activity ID to reach repository")
+	}
+
+	if env.activityRepo.getUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+}
+
+func TestRouterGetActivityRejectsMissingReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"activities:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/activities/"+integrationActivityID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.activityRepo.getCalled {
+		t.Fatal("activity repository should not be called without activities:read")
 	}
 }
