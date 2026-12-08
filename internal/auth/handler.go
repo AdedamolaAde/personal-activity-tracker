@@ -363,12 +363,16 @@ func (h *Handler) CreateAccessToken(w http.ResponseWriter, r *http.Request) {
 		req.ExpiresAt,
 	)
 	if err != nil {
-		if errors.Is(err, ErrInvalidAccessTokenName) {
+		switch {
+		case errors.Is(err, ErrInvalidAccessTokenName):
 			writeError(w, http.StatusBadRequest, "access token name is required")
-			return
-		}
 
-		writeError(w, http.StatusInternalServerError, "could not create access token")
+		case errors.Is(err, ErrInvalidAccessTokenScope):
+			writeError(w, http.StatusBadRequest, "invalid access token scope")
+
+		default:
+			writeError(w, http.StatusInternalServerError, "could not create access token")
+		}
 		return
 	}
 

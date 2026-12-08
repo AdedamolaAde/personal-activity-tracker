@@ -1158,6 +1158,39 @@ func TestCreateAccessTokenHandlerUnknownField(t *testing.T) {
 	}
 }
 
+func TestCreateAccessTokenHandlerInvalidScope(t *testing.T) {
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+
+	handler := NewHandler(
+		NewService(&mockUserCreator{}),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(&mockAccessTokenRepository{}),
+		false,
+	)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/tokens",
+		strings.NewReader(`{
+			"name": "GitHub Integration",
+			"scopes": ["applications:read", "unknown:scope"]
+		}`),
+	)
+	request = addAuthContext(request, userID, sessionID)
+
+	recorder := httptest.NewRecorder()
+	handler.CreateAccessToken(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d: %s",
+			http.StatusBadRequest,
+			recorder.Code,
+			recorder.Body.String(),
+		)
+	}
+}
+
 func TestCreateAccessTokenHandlerServiceError(t *testing.T) {
 	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
 	sessionID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}

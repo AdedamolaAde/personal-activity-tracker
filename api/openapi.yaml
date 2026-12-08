@@ -1,0 +1,1527 @@
+openapi: 3.0.3
+info:
+  title: Personal Activity & Application Tracker API
+  version: 0.1.0
+  description: >
+    REST JSON API for authentication, personal access tokens, job applications,
+    tasks, and activity tracking. This specification documents the currently
+    implemented endpoints in cmd/api/router.go.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+tags:
+  - name: Ops
+    description: Health and operational endpoints
+  - name: Auth
+    description: Registration, login, logout, and browser sessions
+  - name: Access Tokens
+    description: Personal access token management (session-authenticated)
+  - name: Profile
+    description: Current-user profile endpoints
+  - name: Applications
+    description: Job application tracking
+  - name: Tasks
+    description: Planned work items
+  - name: Activities
+    description: Completed or logged work history
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+      description: HttpOnly session cookie issued by POST /api/v1/auth/login.
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Personal access token passed in the Authorization header as
+        `Bearer <token>`. Scopes are checked per route.
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          example: invalid request body
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - database
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        database:
+          type: string
+          enum: [connected, disconnected]
+
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - email
+        - password
+        - display_name
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+        display_name:
+          type: string
+          minLength: 1
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+
+    UserProfile:
+      type: object
+      required:
+        - email
+        - display_name
+        - timezone
+      properties:
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        timezone:
+          type: string
+          example: Africa/Lagos
+
+    Session:
+      type: object
+      required:
+        - id
+        - created_at
+        - last_used_at
+        - expires_at
+        - is_current
+      properties:
+        id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+        is_current:
+          type: boolean
+
+    AccessTokenScope:
+      type: string
+      enum:
+        - profile:read
+        - applications:read
+        - applications:write
+        - tasks:read
+        - tasks:write
+        - activities:read
+        - activities:write
+
+    CreateAccessTokenRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccessTokenScope"
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    AccessToken:
+      type: object
+      required:
+        - id
+        - name
+        - scopes
+        - expires_at
+        - revoked_at
+        - last_used_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccessTokenScope"
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    CreatedAccessToken:
+      type: object
+      required:
+        - id
+        - name
+        - scopes
+        - expires_at
+        - created_at
+        - token
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccessTokenScope"
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        token:
+          type: string
+          description: Raw personal access token returned once at creation.
+
+    MeResponse:
+      type: object
+      required:
+        - user_id
+      properties:
+        user_id:
+          type: string
+          format: uuid
+
+    ApplicationStatus:
+      type: string
+      enum:
+        - saved
+        - preparing
+        - applied
+        - assessment
+        - interview
+        - offer
+        - rejected
+        - withdrawn
+        - archived
+
+    Priority:
+      type: string
+      enum:
+        - low
+        - medium
+        - high
+        - urgent
+
+    WorkMode:
+      type: string
+      enum:
+        - remote
+        - hybrid
+        - onsite
+        - unknown
+
+    CreateApplicationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role_title
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        role_title:
+          type: string
+          minLength: 1
+        employment_type:
+          type: string
+          nullable: true
+        work_mode:
+          allOf:
+            - $ref: "#/components/schemas/WorkMode"
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        job_url:
+          type: string
+          nullable: true
+        source:
+          type: string
+          nullable: true
+        status:
+          allOf:
+            - $ref: "#/components/schemas/ApplicationStatus"
+          nullable: true
+        priority:
+          allOf:
+            - $ref: "#/components/schemas/Priority"
+          nullable: true
+        deadline_at:
+          type: string
+          format: date-time
+          nullable: true
+        applied_at:
+          type: string
+          format: date-time
+          nullable: true
+        next_follow_up_at:
+          type: string
+          format: date-time
+          nullable: true
+        contact_name:
+          type: string
+          nullable: true
+        contact_email:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
+    UpdateApplicationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role_title
+        - status
+        - priority
+        - version
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        role_title:
+          type: string
+          minLength: 1
+        employment_type:
+          type: string
+          nullable: true
+        work_mode:
+          allOf:
+            - $ref: "#/components/schemas/WorkMode"
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        job_url:
+          type: string
+          nullable: true
+        source:
+          type: string
+          nullable: true
+        status:
+          $ref: "#/components/schemas/ApplicationStatus"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        deadline_at:
+          type: string
+          format: date-time
+          nullable: true
+        applied_at:
+          type: string
+          format: date-time
+          nullable: true
+        next_follow_up_at:
+          type: string
+          format: date-time
+          nullable: true
+        contact_name:
+          type: string
+          nullable: true
+        contact_email:
+          type: string
+          nullable: true
+        notes:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        metadata:
+          type: object
+          additionalProperties: true
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+
+    Application:
+      type: object
+      required:
+        - id
+        - company_id
+        - role_title
+        - employment_type
+        - work_mode
+        - location
+        - job_url
+        - source
+        - status
+        - priority
+        - date_saved
+        - deadline_at
+        - applied_at
+        - next_follow_up_at
+        - contact_name
+        - contact_email
+        - notes
+        - tags
+        - metadata
+        - version
+        - created_at
+        - updated_at
+        - archived_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        company_id:
+          type: string
+          format: uuid
+          nullable: true
+        role_title:
+          type: string
+        employment_type:
+          type: string
+          nullable: true
+        work_mode:
+          allOf:
+            - $ref: "#/components/schemas/WorkMode"
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        job_url:
+          type: string
+          nullable: true
+        source:
+          type: string
+          nullable: true
+        status:
+          $ref: "#/components/schemas/ApplicationStatus"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        date_saved:
+          type: string
+          format: date-time
+          nullable: true
+        deadline_at:
+          type: string
+          format: date-time
+          nullable: true
+        applied_at:
+          type: string
+          format: date-time
+          nullable: true
+        next_follow_up_at:
+          type: string
+          format: date-time
+          nullable: true
+        contact_name:
+          type: string
+          nullable: true
+        contact_email:
+          type: string
+          nullable: true
+        notes:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        metadata:
+          type: object
+          additionalProperties: true
+        version:
+          type: integer
+          format: int32
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        archived_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    TaskStatus:
+      type: string
+      enum:
+        - todo
+        - in_progress
+        - done
+        - cancelled
+
+    CreateTaskRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        application_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+          nullable: true
+        status:
+          allOf:
+            - $ref: "#/components/schemas/TaskStatus"
+          nullable: true
+        priority:
+          allOf:
+            - $ref: "#/components/schemas/Priority"
+          nullable: true
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    UpdateTaskRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - status
+        - priority
+        - version
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        application_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+
+    Task:
+      type: object
+      required:
+        - id
+        - project_id
+        - application_id
+        - title
+        - description
+        - status
+        - priority
+        - due_at
+        - started_at
+        - completed_at
+        - version
+        - created_at
+        - updated_at
+        - archived_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+          nullable: true
+        application_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        version:
+          type: integer
+          format: int32
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        archived_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    ActivityType:
+      type: string
+      enum:
+        - application_submitted
+        - research
+        - outreach
+        - interview
+        - assessment
+        - learning
+        - project_work
+        - meeting
+        - admin
+        - other
+
+    ActivitySource:
+      type: string
+      enum:
+        - manual
+        - task_completion
+
+    CreateActivityRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+      properties:
+        application_id:
+          type: string
+          format: uuid
+        company_id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+          nullable: true
+        activity_type:
+          allOf:
+            - $ref: "#/components/schemas/ActivityType"
+          nullable: true
+        duration_minutes:
+          type: integer
+          format: int32
+          minimum: 0
+          nullable: true
+        source:
+          allOf:
+            - $ref: "#/components/schemas/ActivitySource"
+          nullable: true
+        occurred_at:
+          type: string
+          format: date-time
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+
+    Activity:
+      type: object
+      required:
+        - id
+        - application_id
+        - company_id
+        - project_id
+        - task_id
+        - title
+        - description
+        - activity_type
+        - duration_minutes
+        - source
+        - occurred_at
+        - created_at
+        - tags
+      properties:
+        id:
+          type: string
+          format: uuid
+        application_id:
+          type: string
+          format: uuid
+          nullable: true
+        company_id:
+          type: string
+          format: uuid
+          nullable: true
+        project_id:
+          type: string
+          format: uuid
+          nullable: true
+        task_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        activity_type:
+          $ref: "#/components/schemas/ActivityType"
+        duration_minutes:
+          type: integer
+          format: int32
+          nullable: true
+        source:
+          $ref: "#/components/schemas/ActivitySource"
+        occurred_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+
+  parameters:
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        format: int32
+        minimum: 0
+        maximum: 100
+        default: 20
+    OffsetParam:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        format: int32
+        minimum: 0
+        default: 0
+
+  responses:
+    BadRequest:
+      description: Invalid request input, path parameter, or query parameter.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Missing, invalid, revoked, or expired credentials.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Authenticated personal access token lacks the required scope.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Record not found or not owned by the authenticated user.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: Conflict such as duplicate email or optimistic version mismatch.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: Unexpected server or database error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+paths:
+  /health:
+    get:
+      tags: [Ops]
+      summary: Health and database connectivity check
+      responses:
+        "200":
+          description: Service and database are healthy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: Database ping failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a user account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: User registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in with email and password and issue a session cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Login succeeded; sets the HttpOnly `session` cookie.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the current session and clear the session cookie
+      security:
+        - SessionCookie: []
+      responses:
+        "204":
+          description: Logged out.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/sessions:
+    get:
+      tags: [Auth]
+      summary: List active sessions for the authenticated user
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Active sessions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Session"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/sessions/{sessionID}:
+    delete:
+      tags: [Auth]
+      summary: Revoke a session owned by the authenticated user
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: sessionID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Session revoked.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/tokens:
+    post:
+      tags: [Access Tokens]
+      summary: Create a personal access token (raw token returned once)
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAccessTokenRequest"
+      responses:
+        "201":
+          description: Access token created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedAccessToken"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    get:
+      tags: [Access Tokens]
+      summary: List personal access tokens for the authenticated user
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Access token metadata list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AccessToken"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/tokens/{tokenID}:
+    delete:
+      tags: [Access Tokens]
+      summary: Revoke a personal access token owned by the authenticated user
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: tokenID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Access token revoked.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/me:
+    get:
+      tags: [Profile]
+      summary: Get current authenticated user ID (Bearer token only; requires `profile:read`)
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Authenticated user identifier.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/applications:
+    get:
+      tags: [Applications]
+      summary: List active applications (`applications:read` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ApplicationStatus"
+        - name: priority
+          in: query
+          schema:
+            $ref: "#/components/schemas/Priority"
+        - name: company_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: deadline_from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: deadline_to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: search
+          in: query
+          schema:
+            type: string
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: Matching non-archived applications.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Application"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Applications]
+      summary: Create an application (`applications:write` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateApplicationRequest"
+      responses:
+        "201":
+          description: Application created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Application"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/applications/{applicationID}:
+    get:
+      tags: [Applications]
+      summary: Get an application by ID (`applications:read` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: applicationID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Application details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Application"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Applications]
+      summary: Update an application with optimistic concurrency (`applications:write` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: applicationID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateApplicationRequest"
+      responses:
+        "200":
+          description: Application updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Application"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Applications]
+      summary: Archive an application (`applications:write` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: applicationID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Application archived.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/tasks:
+    get:
+      tags: [Tasks]
+      summary: List active tasks (`tasks:read` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/TaskStatus"
+        - name: priority
+          in: query
+          schema:
+            $ref: "#/components/schemas/Priority"
+        - name: project_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: application_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: due_from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: due_to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: Matching non-archived tasks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Tasks]
+      summary: Create a task (`tasks:write` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTaskRequest"
+      responses:
+        "201":
+          description: Task created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/tasks/{taskID}:
+    get:
+      tags: [Tasks]
+      summary: Get a task by ID (`tasks:read` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: taskID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Task details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Tasks]
+      summary: Update a task with optimistic concurrency (`tasks:write` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: taskID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTaskRequest"
+      responses:
+        "200":
+          description: Task updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Tasks]
+      summary: Archive a task (`tasks:write` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: taskID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Task archived.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/activities:
+    get:
+      tags: [Activities]
+      summary: List activities (`activities:read` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: activity_type
+          in: query
+          schema:
+            $ref: "#/components/schemas/ActivityType"
+        - name: source
+          in: query
+          schema:
+            $ref: "#/components/schemas/ActivitySource"
+        - name: application_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: task_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: occurred_from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: occurred_to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: Matching activities.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Activity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Activities]
+      summary: Create an activity (`activities:write` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateActivityRequest"
+      responses:
+        "201":
+          description: Activity created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Activity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/activities/{activityID}:
+    get:
+      tags: [Activities]
+      summary: Get an activity by ID (`activities:read` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: activityID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Activity details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Activity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
