@@ -457,6 +457,12 @@ func (r *integrationReminderRepository) RecoverStuckReminders(
 	return 0, nil
 }
 
+func (r *integrationReminderRepository) GetReminderQueueStats(
+	context.Context,
+) (generateddb.GetReminderQueueStatsRow, error) {
+	return generateddb.GetReminderQueueStatsRow{}, nil
+}
+
 func (r *integrationReminderRepository) GetUserByID(
 	_ context.Context,
 	id pgtype.UUID,

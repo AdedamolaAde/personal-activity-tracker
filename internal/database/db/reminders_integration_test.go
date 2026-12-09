@@ -538,3 +538,54 @@ func TestReminderFailureAndRecoveryIntegration(t *testing.T) {
 		t.Fatalf("expected acknowledge of cancelled reminder to affect no rows, got %v", err)
 	}
 }
+
+func TestReminderQueueStatsIntegration(t *testing.T) {
+	ctx, pool, queries := openTrackerTestPool(t)
+	owner := createDisposableUser(t, ctx, pool, queries, "reminder-queue-stats")
+
+	deadline := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+	application, err := queries.CreateApplication(ctx, generateddb.CreateApplicationParams{
+		UserID:     owner.ID,
+		RoleTitle:  "Site Reliability Engineer",
+		DeadlineAt: timestamp(deadline),
+	})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+
+	before, err := queries.GetReminderQueueStats(ctx)
+	if err != nil {
+		t.Fatalf("read queue stats: %v", err)
+	}
+
+	due := time.Now().Add(-2 * time.Minute).UTC()
+	channel := "in_app"
+	if _, err := queries.CreateReminder(ctx, generateddb.CreateReminderParams{
+		UserID:        owner.ID,
+		ApplicationID: application.ID,
+		RemindAt:      timestamp(due),
+		DeliverAfter:  timestamp(due),
+		Channel:       &channel,
+	}); err != nil {
+		t.Fatalf("create due reminder: %v", err)
+	}
+
+	after, err := queries.GetReminderQueueStats(ctx)
+	if err != nil {
+		t.Fatalf("read queue stats after insert: %v", err)
+	}
+
+	if after.PendingCount != before.PendingCount+1 {
+		t.Fatalf(
+			"expected pending count to grow by one: before=%d after=%d",
+			before.PendingCount,
+			after.PendingCount,
+		)
+	}
+	if after.OldestDueAgeSeconds <= 0 {
+		t.Fatalf(
+			"expected a positive oldest due age, got %f",
+			after.OldestDueAgeSeconds,
+		)
+	}
+}

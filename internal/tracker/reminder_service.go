@@ -36,6 +36,7 @@ type ReminderRepository interface {
 	MarkReminderSent(context.Context, pgtype.UUID) (int64, error)
 	MarkReminderFailed(context.Context, generateddb.MarkReminderFailedParams) (generateddb.Reminder, error)
 	RecoverStuckReminders(context.Context) (int64, error)
+	GetReminderQueueStats(context.Context) (generateddb.GetReminderQueueStatsRow, error)
 	GetUserByID(context.Context, pgtype.UUID) (generateddb.User, error)
 }
 
@@ -351,4 +352,27 @@ func (s *ReminderService) RecoverStuck(ctx context.Context) (int64, error) {
 	}
 
 	return rows, nil
+}
+
+// ReminderQueueStats describes the delivery backlog for operational metrics.
+type ReminderQueueStats struct {
+	Pending      int64
+	Processing   int64
+	OldestDueAge time.Duration
+}
+
+// QueueStats reads the current reminder backlog.
+func (s *ReminderService) QueueStats(
+	ctx context.Context,
+) (ReminderQueueStats, error) {
+	row, err := s.reminders.GetReminderQueueStats(ctx)
+	if err != nil {
+		return ReminderQueueStats{}, fmt.Errorf("get reminder queue stats: %w", err)
+	}
+
+	return ReminderQueueStats{
+		Pending:      row.PendingCount,
+		Processing:   row.ProcessingCount,
+		OldestDueAge: time.Duration(row.OldestDueAgeSeconds * float64(time.Second)),
+	}, nil
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -30,6 +31,126 @@ func (d *fakeReminderDeliverer) Deliver(
 
 func testWorkerLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+type fakeWorkerMetrics struct {
+	deliveries []string
+	lags       []time.Duration
+	pending    int64
+	processing int64
+	oldestDue  time.Duration
+	queueCalls int
+}
+
+func (m *fakeWorkerMetrics) ObserveReminderDelivery(
+	channel string,
+	outcome string,
+	lag time.Duration,
+) {
+	m.deliveries = append(m.deliveries, channel+":"+outcome)
+	m.lags = append(m.lags, lag)
+}
+
+func (m *fakeWorkerMetrics) SetReminderQueueStats(
+	pending int64,
+	processing int64,
+	oldestDueAge time.Duration,
+) {
+	m.pending = pending
+	m.processing = processing
+	m.oldestDue = oldestDueAge
+	m.queueCalls++
+}
+
+func TestReminderWorkerRecordsMetrics(t *testing.T) {
+	reminderID := pgtype.UUID{Bytes: [16]byte{9}, Valid: true}
+	due := pgtype.Timestamptz{
+		Time:  time.Now().Add(-2 * time.Minute),
+		Valid: true,
+	}
+
+	repo := &reminderRepoMock{
+		claimFn: func(context.Context, int32) ([]generateddb.Reminder, error) {
+			return []generateddb.Reminder{
+				{ID: reminderID, Channel: "in_app", DeliverAfter: due},
+			}, nil
+		},
+		queueFn: func(context.Context) (generateddb.GetReminderQueueStatsRow, error) {
+			return generateddb.GetReminderQueueStatsRow{
+				PendingCount:        3,
+				ProcessingCount:     1,
+				OldestDueAgeSeconds: 90,
+			}, nil
+		},
+	}
+
+	metrics := &fakeWorkerMetrics{}
+	worker := NewReminderWorker(
+		NewReminderService(repo),
+		&fakeReminderDeliverer{},
+		testWorkerLogger(),
+		ReminderWorkerConfig{BatchSize: 10, Metrics: metrics},
+	)
+
+	if err := worker.RunOnce(context.Background()); err != nil {
+		t.Fatalf("run once: %v", err)
+	}
+
+	if len(metrics.deliveries) != 1 || metrics.deliveries[0] != "in_app:sent" {
+		t.Fatalf("unexpected delivery metrics: %v", metrics.deliveries)
+	}
+	if len(metrics.lags) != 1 || metrics.lags[0] < time.Minute {
+		t.Fatalf("expected a delivery lag over one minute, got %v", metrics.lags)
+	}
+	if metrics.queueCalls != 1 {
+		t.Fatalf("expected one queue update, got %d", metrics.queueCalls)
+	}
+	if metrics.pending != 3 || metrics.processing != 1 {
+		t.Fatalf(
+			"unexpected queue stats: pending=%d processing=%d",
+			metrics.pending,
+			metrics.processing,
+		)
+	}
+	if metrics.oldestDue != 90*time.Second {
+		t.Fatalf("unexpected oldest due age: %v", metrics.oldestDue)
+	}
+}
+
+func TestReminderWorkerRecordsRetryOutcome(t *testing.T) {
+	reminderID := pgtype.UUID{Bytes: [16]byte{10}, Valid: true}
+
+	repo := &reminderRepoMock{
+		claimFn: func(context.Context, int32) ([]generateddb.Reminder, error) {
+			return []generateddb.Reminder{
+				{ID: reminderID, Channel: "email"},
+			}, nil
+		},
+		failedFn: func(
+			_ context.Context,
+			params generateddb.MarkReminderFailedParams,
+		) (generateddb.Reminder, error) {
+			return generateddb.Reminder{ID: params.ID, Status: "pending"}, nil
+		},
+	}
+
+	metrics := &fakeWorkerMetrics{}
+	worker := NewReminderWorker(
+		NewReminderService(repo),
+		&fakeReminderDeliverer{
+			failures: map[pgtype.UUID]error{reminderID: errors.New("smtp down")},
+		},
+		testWorkerLogger(),
+		ReminderWorkerConfig{BatchSize: 10, Metrics: metrics},
+	)
+
+	if err := worker.RunOnce(context.Background()); err != nil {
+		t.Fatalf("run once: %v", err)
+	}
+
+	if len(metrics.deliveries) != 1 || metrics.deliveries[0] != "email:retry" {
+		t.Fatalf("unexpected delivery metrics: %v", metrics.deliveries)
+	}
 }
 
 func TestReminderWorkerRunOnceDeliversAndRecordsOutcomes(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/requestmeta"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -50,6 +51,8 @@ func AuthMiddleware(
 			sessionIDContextKey,
 			session.ID,
 		)
+
+		requestmeta.SetUserID(r.Context(), session.UserID.String())
 
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -102,6 +105,8 @@ func AccessTokenMiddleware(
 			scopesContextKey,
 			accessToken.Scopes,
 		)
+
+		requestmeta.SetUserID(r.Context(), accessToken.UserID.String())
 
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

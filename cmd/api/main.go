@@ -2,36 +2,43 @@ package main
 
 import (
 	"context"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/database"
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type HealthResponse struct {
-	Status   string `json:"status"`
-	Database string `json:"database"`
-}
-
 type APIServer struct {
 	pool    *pgxpool.Pool
 	queries *generateddb.Queries
+	logger  *slog.Logger
+	metrics *observability.Metrics
+	ready   observability.ReadinessCheck
 }
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := observability.NewLogger(os.Stdout, os.Getenv("LOG_LEVEL"))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	runCtx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
+	defer stop()
+
+	startupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	pool, err := database.NewPool(ctx)
+	pool, err := database.NewPool(startupCtx)
 	if err != nil {
 		logger.Error("database connection failed", "error", err)
 		os.Exit(1)
@@ -39,9 +46,16 @@ func main() {
 
 	defer pool.Close()
 
+	metrics := observability.NewMetrics()
+
 	api := &APIServer{
 		pool:    pool,
 		queries: generateddb.New(pool),
+		logger:  logger,
+		metrics: metrics,
+		ready: func(ctx context.Context) error {
+			return database.CheckReady(ctx, pool)
+		},
 	}
 
 	authService := auth.NewService(api.queries)
@@ -68,6 +82,8 @@ func main() {
 	reminderService := tracker.NewReminderService(store)
 	reminderHandler := tracker.NewReminderHandler(reminderService)
 
+	go refreshReminderQueueMetrics(runCtx, logger, reminderService, metrics)
+
 	router := newRouter(
 		api,
 		authHandler,
@@ -81,11 +97,62 @@ func main() {
 		Addr:              ":8080",
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	logger.Info("API server starting", "address", server.Addr)
 
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
+	if err := observability.RunServer(
+		runCtx,
+		logger,
+		server,
+		15*time.Second,
+	); err != nil {
+		logger.Error("API server stopped with error", "error", err)
+		os.Exit(1)
+	}
+
+	logger.Info("API server stopped")
+}
+
+// refreshReminderQueueMetrics keeps the database-derived gauges current even
+// when no worker traffic is flowing through this process.
+func refreshReminderQueueMetrics(
+	ctx context.Context,
+	logger *slog.Logger,
+	reminders *tracker.ReminderService,
+	metrics *observability.Metrics,
+) {
+	refresh := func() {
+		statsCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+
+		stats, err := reminders.QueueStats(statsCtx)
+		if err != nil {
+			logger.Warn("reminder queue metrics refresh failed", "error", err)
+			return
+		}
+
+		metrics.SetReminderQueueStats(
+			stats.Pending,
+			stats.Processing,
+			stats.OldestDueAge,
+		)
+	}
+
+	refresh()
+
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			refresh()
+		}
 	}
 }

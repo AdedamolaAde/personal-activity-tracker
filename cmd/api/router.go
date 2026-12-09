@@ -1,12 +1,12 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/go-chi/chi/v5"
 )
@@ -19,7 +19,23 @@ func newRouter(
 	trackerHandler *tracker.Handler,
 	reminderHandler *tracker.ReminderHandler,
 ) http.Handler {
+	logger := api.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	metrics := api.metrics
+	if metrics == nil {
+		metrics = observability.NewMetrics()
+	}
+
 	router := chi.NewRouter()
+
+	// Request identity and structured logging wrap routing so every response,
+	// including 404s and panics, carries the same request id.
+	router.Use(observability.RequestID)
+	router.Use(observability.RequestLogger(logger))
+	router.Use(metrics.Middleware)
+	router.Use(observability.Recoverer(logger))
 
 	// Public authentication routes.
 	router.Route("/api/v1/auth", func(r chi.Router) {
@@ -168,27 +184,13 @@ func newRouter(
 		)
 	})
 
-	// Health check.
-	router.Get("/health", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-
-		if err := api.pool.Ping(ctx); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(HealthResponse{
-				Status:   "unavailable",
-				Database: "disconnected",
-			})
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(HealthResponse{
-			Status:   "ok",
-			Database: "connected",
-		})
-	})
+	// Health and metrics. Metrics are intentionally unauthenticated but should
+	// only be reachable from the internal network.
+	healthHandler := observability.NewHealthHandler(api.ready, logger)
+	router.Get("/health", healthHandler.Ready)
+	router.Get("/health/live", healthHandler.Live)
+	router.Get("/health/ready", healthHandler.Ready)
+	router.Handle("/metrics", metrics.Handler())
 
 	return router
 }

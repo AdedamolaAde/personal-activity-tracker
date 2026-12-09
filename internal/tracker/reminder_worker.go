@@ -17,11 +17,19 @@ type ReminderDeliverer interface {
 	Deliver(context.Context, generateddb.Reminder) error
 }
 
+// ReminderWorkerMetrics receives delivery and backlog observations from the
+// worker. Implementations must be safe for concurrent use.
+type ReminderWorkerMetrics interface {
+	ObserveReminderDelivery(channel string, outcome string, lag time.Duration)
+	SetReminderQueueStats(pending int64, processing int64, oldestDueAge time.Duration)
+}
+
 // ReminderWorkerConfig controls polling. Zero values fall back to production
 // defaults, which makes the zero value safe.
 type ReminderWorkerConfig struct {
 	BatchSize    int32
 	PollInterval time.Duration
+	Metrics      ReminderWorkerMetrics
 }
 
 const defaultReminderBatchTimeout = 30 * time.Second
@@ -31,6 +39,7 @@ type ReminderWorker struct {
 	reminders    *ReminderService
 	deliverer    ReminderDeliverer
 	logger       *slog.Logger
+	metrics      ReminderWorkerMetrics
 	batchSize    int32
 	pollInterval time.Duration
 	batchTimeout time.Duration
@@ -59,6 +68,7 @@ func NewReminderWorker(
 		reminders:    reminders,
 		deliverer:    deliverer,
 		logger:       logger,
+		metrics:      config.Metrics,
 		batchSize:    config.BatchSize,
 		pollInterval: config.PollInterval,
 		batchTimeout: defaultReminderBatchTimeout,
@@ -117,6 +127,7 @@ func (w *ReminderWorker) RunOnce(ctx context.Context) error {
 		if err := w.deliverer.Deliver(batchCtx, reminder); err != nil {
 			failed, markErr := w.reminders.MarkFailed(batchCtx, reminder.ID, err.Error())
 			if markErr != nil {
+				w.observeDelivery(reminder.Channel, "error", 0)
 				w.logger.Error(
 					"record reminder failure",
 					"reminder_id", reminder.ID.String(),
@@ -124,6 +135,12 @@ func (w *ReminderWorker) RunOnce(ctx context.Context) error {
 				)
 				continue
 			}
+
+			outcome := "retry"
+			if failed.Status == "failed" {
+				outcome = "failed"
+			}
+			w.observeDelivery(reminder.Channel, outcome, 0)
 
 			w.logger.Warn(
 				"reminder delivery failed",
@@ -136,6 +153,7 @@ func (w *ReminderWorker) RunOnce(ctx context.Context) error {
 		}
 
 		if err := w.reminders.MarkSent(batchCtx, reminder.ID); err != nil {
+			w.observeDelivery(reminder.Channel, "error", 0)
 			w.logger.Error(
 				"record reminder delivery",
 				"reminder_id", reminder.ID.String(),
@@ -144,6 +162,12 @@ func (w *ReminderWorker) RunOnce(ctx context.Context) error {
 			continue
 		}
 
+		var lag time.Duration
+		if reminder.DeliverAfter.Valid {
+			lag = time.Since(reminder.DeliverAfter.Time)
+		}
+		w.observeDelivery(reminder.Channel, "sent", lag)
+
 		w.logger.Info(
 			"reminder delivered",
 			"reminder_id", reminder.ID.String(),
@@ -151,7 +175,39 @@ func (w *ReminderWorker) RunOnce(ctx context.Context) error {
 		)
 	}
 
+	w.refreshQueueStats(batchCtx)
+
 	return nil
+}
+
+func (w *ReminderWorker) observeDelivery(
+	channel string,
+	outcome string,
+	lag time.Duration,
+) {
+	if w.metrics == nil {
+		return
+	}
+
+	w.metrics.ObserveReminderDelivery(channel, outcome, lag)
+}
+
+func (w *ReminderWorker) refreshQueueStats(ctx context.Context) {
+	if w.metrics == nil {
+		return
+	}
+
+	stats, err := w.reminders.QueueStats(ctx)
+	if err != nil {
+		w.logger.Debug("refresh reminder queue metrics", "error", err)
+		return
+	}
+
+	w.metrics.SetReminderQueueStats(
+		stats.Pending,
+		stats.Processing,
+		stats.OldestDueAge,
+	)
 }
 
 // InAppReminderDeliverer treats delivery as publishing to the in-app inbox,

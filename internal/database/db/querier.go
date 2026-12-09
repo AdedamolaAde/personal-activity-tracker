@@ -29,6 +29,7 @@ type Querier interface {
 	GetActivityByID(ctx context.Context, arg GetActivityByIDParams) (Activity, error)
 	GetApplicationByID(ctx context.Context, arg GetApplicationByIDParams) (Application, error)
 	GetReminderByID(ctx context.Context, arg GetReminderByIDParams) (Reminder, error)
+	GetReminderQueueStats(ctx context.Context) (GetReminderQueueStatsRow, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash string) (Session, error)
 	GetTaskByID(ctx context.Context, arg GetTaskByIDParams) (Task, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)

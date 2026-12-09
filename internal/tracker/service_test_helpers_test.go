@@ -91,6 +91,7 @@ type reminderRepoMock struct {
 	sentFn    func(context.Context, pgtype.UUID) (int64, error)
 	failedFn  func(context.Context, generateddb.MarkReminderFailedParams) (generateddb.Reminder, error)
 	recoverFn func(context.Context) (int64, error)
+	queueFn   func(context.Context) (generateddb.GetReminderQueueStatsRow, error)
 	userFn    func(context.Context, pgtype.UUID) (generateddb.User, error)
 }
 
@@ -155,6 +156,13 @@ func (m *reminderRepoMock) RecoverStuckReminders(ctx context.Context) (int64, er
 		return 0, nil
 	}
 	return m.recoverFn(ctx)
+}
+
+func (m *reminderRepoMock) GetReminderQueueStats(ctx context.Context) (generateddb.GetReminderQueueStatsRow, error) {
+	if m.queueFn == nil {
+		return generateddb.GetReminderQueueStatsRow{}, nil
+	}
+	return m.queueFn(ctx)
 }
 
 func (m *reminderRepoMock) GetUserByID(ctx context.Context, id pgtype.UUID) (generateddb.User, error) {

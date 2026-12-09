@@ -140,3 +140,20 @@ SET status = 'pending',
     locked_at = NULL
 WHERE status = 'processing'
   AND locked_at < now() - interval '10 minutes';
+
+
+-- name: GetReminderQueueStats :one
+SELECT
+    count(*) FILTER (WHERE status = 'pending')::bigint AS pending_count,
+    count(*) FILTER (WHERE status = 'processing')::bigint AS processing_count,
+    COALESCE(
+        EXTRACT(
+            EPOCH FROM now() - min(deliver_after) FILTER (
+                WHERE status = 'pending'
+                  AND deliver_after <= now()
+            )
+        ),
+        0
+    )::double precision AS oldest_due_age_seconds
+FROM reminders;
+

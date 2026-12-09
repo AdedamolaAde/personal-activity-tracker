@@ -229,6 +229,35 @@ func (q *Queries) GetReminderByID(ctx context.Context, arg GetReminderByIDParams
 	return i, err
 }
 
+const getReminderQueueStats = `-- name: GetReminderQueueStats :one
+SELECT
+    count(*) FILTER (WHERE status = 'pending')::bigint AS pending_count,
+    count(*) FILTER (WHERE status = 'processing')::bigint AS processing_count,
+    COALESCE(
+        EXTRACT(
+            EPOCH FROM now() - min(deliver_after) FILTER (
+                WHERE status = 'pending'
+                  AND deliver_after <= now()
+            )
+        ),
+        0
+    )::double precision AS oldest_due_age_seconds
+FROM reminders
+`
+
+type GetReminderQueueStatsRow struct {
+	PendingCount        int64   `json:"pending_count"`
+	ProcessingCount     int64   `json:"processing_count"`
+	OldestDueAgeSeconds float64 `json:"oldest_due_age_seconds"`
+}
+
+func (q *Queries) GetReminderQueueStats(ctx context.Context) (GetReminderQueueStatsRow, error) {
+	row := q.db.QueryRow(ctx, getReminderQueueStats)
+	var i GetReminderQueueStatsRow
+	err := row.Scan(&i.PendingCount, &i.ProcessingCount, &i.OldestDueAgeSeconds)
+	return i, err
+}
+
 const listReminders = `-- name: ListReminders :many
 SELECT id, user_id, task_id, application_id, remind_at, deliver_after, channel, status, attempts, locked_at, sent_at, acknowledged_at, last_error, created_at
 FROM reminders
