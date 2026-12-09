@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	ErrInvalidInput       = errors.New("invalid registration input")
+	ErrInvalidInput       = errors.New("invalid input")
 	ErrEmailAlreadyExists = errors.New("email already exists")
 	ErrInvalidCredentials = errors.New("invalid email or password")
 )
@@ -29,6 +29,16 @@ type UserRepository interface {
 	GetUserByEmail(
 		ctx context.Context,
 		email string,
+	) (generateddb.User, error)
+
+	GetUserByID(
+		ctx context.Context,
+		id pgtype.UUID,
+	) (generateddb.User, error)
+
+	UpdateUserProfile(
+		ctx context.Context,
+		arg generateddb.UpdateUserProfileParams,
 	) (generateddb.User, error)
 }
 

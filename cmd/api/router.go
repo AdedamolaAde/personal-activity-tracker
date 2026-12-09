@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -59,26 +58,23 @@ func newRouter(
 		r.Delete("/api/v1/auth/tokens/{tokenID}", authHandler.RevokeAccessToken)
 	})
 
-	// Access-token authenticated routes.
+	// Profile routes: session or personal access token authentication.
 	router.Group(func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
-			return auth.AccessTokenMiddleware(accessTokenService, next)
+			return auth.AuthOrAccessTokenMiddleware(
+				sessionService,
+				accessTokenService,
+				next,
+			)
 		})
 
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("profile:read", next)
-		}).Get("/api/v1/me", func(w http.ResponseWriter, r *http.Request) {
-			userID, ok := auth.UserIDFromContext(r.Context())
-			if !ok {
-				http.Error(w, "authentication context missing", http.StatusInternalServerError)
-				return
-			}
+		}).Get("/api/v1/me", authHandler.GetProfile)
 
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"user_id": userID,
-			})
-		})
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("profile:write", next)
+		}).Patch("/api/v1/me", authHandler.UpdateProfile)
 	})
 
 	// Tracker routes: session or personal access token authentication.

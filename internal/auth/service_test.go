@@ -14,9 +14,14 @@ import (
 type mockUserCreator struct {
 	user         generateddb.User
 	existingUser generateddb.User
+	profileUser  generateddb.User
+	updatedUser  generateddb.User
 	err          error
 	lookupErr    error
+	profileErr   error
+	updateErr    error
 	arg          generateddb.CreateUserParams
+	updateArg    generateddb.UpdateUserProfileParams
 }
 
 func (m *mockUserCreator) CreateUser(
@@ -32,6 +37,30 @@ func (m *mockUserCreator) GetUserByEmail(
 	email string,
 ) (generateddb.User, error) {
 	return m.existingUser, m.lookupErr
+}
+
+func (m *mockUserCreator) GetUserByID(
+	ctx context.Context,
+	id pgtype.UUID,
+) (generateddb.User, error) {
+	if m.profileErr != nil {
+		return generateddb.User{}, m.profileErr
+	}
+
+	user := m.profileUser
+	if user.ID == (pgtype.UUID{}) {
+		user.ID = id
+	}
+
+	return user, nil
+}
+
+func (m *mockUserCreator) UpdateUserProfile(
+	ctx context.Context,
+	arg generateddb.UpdateUserProfileParams,
+) (generateddb.User, error) {
+	m.updateArg = arg
+	return m.updatedUser, m.updateErr
 }
 
 func TestRegisterSuccess(t *testing.T) {

@@ -48,6 +48,7 @@ type Querier interface {
 	UpdateApplication(ctx context.Context, arg UpdateApplicationParams) (UpdateApplicationRow, error)
 	UpdateSessionLastUsed(ctx context.Context, id pgtype.UUID) error
 	UpdateTask(ctx context.Context, arg UpdateTaskParams) (UpdateTaskRow, error)
+	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 }
 
 var _ Querier = (*Queries)(nil)

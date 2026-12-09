@@ -122,3 +122,57 @@ func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
 	)
 	return i, err
 }
+
+const updateUserProfile = `-- name: UpdateUserProfile :one
+UPDATE users
+SET display_name = COALESCE($1, display_name),
+    timezone = COALESCE($2, timezone),
+    email_reminders = COALESCE($3, email_reminders),
+    reminder_offsets_minutes = COALESCE(
+        $4::integer[],
+        reminder_offsets_minutes
+    ),
+    updated_at = now()
+WHERE id = $5
+RETURNING
+    id,
+    email,
+    password_hash,
+    display_name,
+    timezone,
+    email_reminders,
+    reminder_offsets_minutes,
+    created_at,
+    updated_at
+`
+
+type UpdateUserProfileParams struct {
+	DisplayName            *string     `json:"display_name"`
+	Timezone               *string     `json:"timezone"`
+	EmailReminders         *bool       `json:"email_reminders"`
+	ReminderOffsetsMinutes []int32     `json:"reminder_offsets_minutes"`
+	ID                     pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserProfile,
+		arg.DisplayName,
+		arg.Timezone,
+		arg.EmailReminders,
+		arg.ReminderOffsetsMinutes,
+		arg.ID,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.DisplayName,
+		&i.Timezone,
+		&i.EmailReminders,
+		&i.ReminderOffsetsMinutes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}

@@ -589,3 +589,63 @@ func TestReminderQueueStatsIntegration(t *testing.T) {
 		)
 	}
 }
+
+func TestUpdateUserProfileDrivesGeneratedRemindersIntegration(t *testing.T) {
+	ctx, pool, queries := openTrackerTestPool(t)
+	owner := createDisposableUser(t, ctx, pool, queries, "profile-reminders")
+
+	emailReminders := true
+	timezone := "Europe/London"
+	displayName := "Updated Owner"
+	offsets := []int32{4320, 60}
+
+	updated, err := queries.UpdateUserProfile(ctx, generateddb.UpdateUserProfileParams{
+		ID:                     owner.ID,
+		DisplayName:            &displayName,
+		Timezone:               &timezone,
+		EmailReminders:         &emailReminders,
+		ReminderOffsetsMinutes: offsets,
+	})
+	if err != nil {
+		t.Fatalf("update user profile: %v", err)
+	}
+
+	if updated.DisplayName != displayName || updated.Timezone != timezone {
+		t.Fatalf("unexpected updated profile: %+v", updated)
+	}
+	if !updated.EmailReminders {
+		t.Fatal("expected email reminders to be enabled")
+	}
+	if len(updated.ReminderOffsetsMinutes) != 2 {
+		t.Fatalf("unexpected offsets: %v", updated.ReminderOffsetsMinutes)
+	}
+
+	deadline := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
+	application, err := queries.CreateApplication(ctx, generateddb.CreateApplicationParams{
+		UserID:     owner.ID,
+		RoleTitle:  "Settings Aware Engineer",
+		DeadlineAt: timestamp(deadline),
+	})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+
+	reminders := remindersForApplication(t, ctx, queries, owner.ID, application.ID)
+	if len(reminders) != 2 {
+		t.Fatalf("expected 2 reminders from updated offsets, got %d", len(reminders))
+	}
+
+	expectedOffsets := []time.Duration{3 * 24 * time.Hour, time.Hour}
+	for index, reminder := range reminders {
+		if reminder.Channel != "email" {
+			t.Fatalf("expected email channel, got %q", reminder.Channel)
+		}
+		if !reminder.RemindAt.Time.Equal(deadline.Add(-expectedOffsets[index])) {
+			t.Fatalf(
+				"unexpected reminder time: got %s, want %s",
+				reminder.RemindAt.Time,
+				deadline.Add(-expectedOffsets[index]),
+			)
+		}
+	}
+}

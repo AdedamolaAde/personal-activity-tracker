@@ -77,6 +77,53 @@ func (r *integrationUserRepository) GetUserByEmail(
 	return generateddb.User{}, pgx.ErrNoRows
 }
 
+func (r *integrationUserRepository) GetUserByID(
+	_ context.Context,
+	id pgtype.UUID,
+) (generateddb.User, error) {
+	return generateddb.User{
+		ID:                     id,
+		Email:                  "integration@example.com",
+		DisplayName:            "Integration User",
+		Timezone:               "Africa/Lagos",
+		EmailReminders:         false,
+		ReminderOffsetsMinutes: []int32{10080, 2880, 1440},
+		CreatedAt:              pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+		UpdatedAt:              pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	}, nil
+}
+
+func (r *integrationUserRepository) UpdateUserProfile(
+	_ context.Context,
+	arg generateddb.UpdateUserProfileParams,
+) (generateddb.User, error) {
+	user := generateddb.User{
+		ID:                     arg.ID,
+		Email:                  "integration@example.com",
+		DisplayName:            "Integration User",
+		Timezone:               "Africa/Lagos",
+		EmailReminders:         false,
+		ReminderOffsetsMinutes: []int32{10080, 2880, 1440},
+		CreatedAt:              pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+		UpdatedAt:              pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	}
+
+	if arg.DisplayName != nil {
+		user.DisplayName = *arg.DisplayName
+	}
+	if arg.Timezone != nil {
+		user.Timezone = *arg.Timezone
+	}
+	if arg.EmailReminders != nil {
+		user.EmailReminders = *arg.EmailReminders
+	}
+	if arg.ReminderOffsetsMinutes != nil {
+		user.ReminderOffsetsMinutes = arg.ReminderOffsetsMinutes
+	}
+
+	return user, nil
+}
+
 type integrationSessionRepository struct {
 	session       generateddb.Session
 	expectedHash  string
@@ -1081,7 +1128,7 @@ func TestRouterMeRequiresProfileScope(t *testing.T) {
 	}
 }
 
-func TestRouterMeRejectsSessionAuthentication(t *testing.T) {
+func TestRouterMeAllowsSessionAuthentication(t *testing.T) {
 	env := newIntegrationTestEnvironment(
 		t,
 		[]string{"profile:read"},
@@ -1096,13 +1143,84 @@ func TestRouterMeRejectsSessionAuthentication(t *testing.T) {
 		"",
 	)
 
-	if response.Code != http.StatusUnauthorized {
+	if response.Code != http.StatusOK {
 		t.Fatalf(
 			"expected status %d, got %d: %s",
-			http.StatusUnauthorized,
+			http.StatusOK,
 			response.Code,
 			response.Body.String(),
 		)
+	}
+
+	if !strings.Contains(response.Body.String(), `"reminder_offsets_minutes"`) {
+		t.Fatalf(
+			"expected profile settings in response, got %s",
+			response.Body.String(),
+		)
+	}
+}
+
+func TestRouterMePatchRequiresProfileWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"profile:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPatch,
+		"/api/v1/me",
+		"",
+		integrationAccessToken,
+		`{"timezone":"Europe/London"}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+func TestRouterMePatchUpdatesProfile(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"profile:read", "profile:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPatch,
+		"/api/v1/me",
+		"",
+		integrationAccessToken,
+		`{
+			"display_name": "Updated User",
+			"email_reminders": true,
+			"reminder_offsets_minutes": [1440, 10080, 2880]
+		}`,
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	for _, expected := range []string{
+		`"display_name":"Updated User"`,
+		`"email_reminders":true`,
+		`"reminder_offsets_minutes":[10080,2880,1440]`,
+	} {
+		if !strings.Contains(response.Body.String(), expected) {
+			t.Fatalf("expected %s in response, got %s", expected, response.Body.String())
+		}
 	}
 }
 
