@@ -50,6 +50,11 @@ var (
 		Bytes: [16]byte{7},
 		Valid: true,
 	}
+
+	integrationProjectID = pgtype.UUID{
+		Bytes: [16]byte{8},
+		Valid: true,
+	}
 )
 
 const (
@@ -527,6 +532,106 @@ type integrationActivityRepository struct {
 	getUserID pgtype.UUID
 }
 
+type integrationProjectRepository struct {
+	listCalled   bool
+	listUserID   pgtype.UUID
+	createCalled bool
+	createUserID pgtype.UUID
+
+	getCalled bool
+	getID     pgtype.UUID
+	getUserID pgtype.UUID
+
+	updateCalled  bool
+	updateID      pgtype.UUID
+	updateUserID  pgtype.UUID
+	updateVersion int32
+
+	archiveCalled bool
+	archiveID     pgtype.UUID
+	archiveUserID pgtype.UUID
+}
+
+func (r *integrationProjectRepository) CreateProject(
+	_ context.Context,
+	arg generateddb.CreateProjectParams,
+) (generateddb.Project, error) {
+	r.createCalled = true
+	r.createUserID = arg.UserID
+
+	status := "active"
+	if arg.Status != nil {
+		status = *arg.Status
+	}
+
+	return generateddb.Project{
+		ID:      integrationProjectID,
+		UserID:  arg.UserID,
+		Name:    arg.Name,
+		Status:  status,
+		Tags:    []string{},
+		Version: 1,
+	}, nil
+}
+
+func (r *integrationProjectRepository) GetProjectByID(
+	_ context.Context,
+	arg generateddb.GetProjectByIDParams,
+) (generateddb.Project, error) {
+	r.getCalled = true
+	r.getID = arg.ID
+	r.getUserID = arg.UserID
+
+	return generateddb.Project{
+		ID:      arg.ID,
+		UserID:  arg.UserID,
+		Name:    "Integration project",
+		Status:  "active",
+		Tags:    []string{},
+		Version: 1,
+	}, nil
+}
+
+func (r *integrationProjectRepository) ListProjects(
+	_ context.Context,
+	arg generateddb.ListProjectsParams,
+) ([]generateddb.Project, error) {
+	r.listCalled = true
+	r.listUserID = arg.UserID
+
+	return []generateddb.Project{}, nil
+}
+
+func (r *integrationProjectRepository) UpdateProject(
+	_ context.Context,
+	arg generateddb.UpdateProjectParams,
+) (generateddb.Project, error) {
+	r.updateCalled = true
+	r.updateID = arg.ID
+	r.updateUserID = arg.UserID
+	r.updateVersion = arg.Version
+
+	return generateddb.Project{
+		ID:      arg.ID,
+		UserID:  arg.UserID,
+		Name:    arg.Name,
+		Status:  arg.Status,
+		Tags:    []string{},
+		Version: arg.Version + 1,
+	}, nil
+}
+
+func (r *integrationProjectRepository) ArchiveProject(
+	_ context.Context,
+	arg generateddb.ArchiveProjectParams,
+) (int64, error) {
+	r.archiveCalled = true
+	r.archiveID = arg.ID
+	r.archiveUserID = arg.UserID
+
+	return 1, nil
+}
+
 func (r *integrationActivityRepository) CreateActivity(
 	context.Context,
 	generateddb.CreateActivityParams,
@@ -574,6 +679,7 @@ type integrationTestEnvironment struct {
 	taskRepo        *integrationTaskRepository
 	activityRepo    *integrationActivityRepository
 	reminderRepo    *integrationReminderRepository
+	projectRepo     *integrationProjectRepository
 }
 
 func newIntegrationTestEnvironment(
@@ -581,6 +687,10 @@ func newIntegrationTestEnvironment(
 	scopes []string,
 ) *integrationTestEnvironment {
 	t.Helper()
+
+	projectRepo := &integrationProjectRepository{}
+	projectService := tracker.NewProjectService(projectRepo)
+	projectHandler := tracker.NewProjectHandler(projectService)
 
 	sessionRepo := &integrationSessionRepository{
 		expectedHash: auth.HashSessionToken(integrationSessionToken),
@@ -643,6 +753,7 @@ func newIntegrationTestEnvironment(
 		accessTokenService,
 		trackerHandler,
 		reminderHandler,
+		projectHandler,
 	)
 
 	return &integrationTestEnvironment{
@@ -653,6 +764,7 @@ func newIntegrationTestEnvironment(
 		taskRepo:        taskRepo,
 		activityRepo:    activityRepo,
 		reminderRepo:    reminderRepo,
+		projectRepo:     projectRepo,
 	}
 }
 
@@ -1868,5 +1980,185 @@ func TestRouterCancelReminderAcceptsWriteScope(t *testing.T) {
 			response.Code,
 			response.Body.String(),
 		)
+	}
+}
+
+func TestRouterProjectsRequiresAuthentication(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"projects:read"})
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/projects",
+		"",
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusUnauthorized,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.projectRepo.listCalled {
+		t.Fatal("project repository should not be called")
+	}
+}
+
+func TestRouterProjectsAcceptsValidSession(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, nil)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/projects",
+		integrationSessionToken,
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.projectRepo.listCalled {
+		t.Fatal("expected project repository to be called")
+	}
+
+	if env.projectRepo.listUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach project repository")
+	}
+}
+
+func TestRouterProjectsAcceptsScopedAccessToken(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"projects:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/projects",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.projectRepo.listCalled {
+		t.Fatal("expected project repository to be called")
+	}
+
+	if env.projectRepo.listUserID != integrationUserID {
+		t.Fatal("expected access-token user ID to reach project repository")
+	}
+}
+
+func TestRouterProjectsRejectsInsufficientAccessTokenScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"projects:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/projects",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.projectRepo.listCalled {
+		t.Fatal("project repository should not be called without read scope")
+	}
+}
+
+func TestRouterProjectsWriteRequiresWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"projects:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/projects",
+		"",
+		integrationAccessToken,
+		`{"name":"Integration project"}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.projectRepo.createCalled {
+		t.Fatal("project repository should not be called without write scope")
+	}
+}
+
+func TestRouterProjectsWriteAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"projects:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/projects",
+		"",
+		integrationAccessToken,
+		`{"name":"Integration project"}`,
+	)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusCreated,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.projectRepo.createCalled {
+		t.Fatal("expected project repository to be called")
+	}
+
+	if env.projectRepo.createUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach project repository")
 	}
 }

@@ -70,19 +70,17 @@ func main() {
 		secureCookies,
 	)
 	store := tracker.NewStore(api.queries)
+
 	applicationService := tracker.NewApplicationService(store)
 	taskService := tracker.NewTaskService(store)
 	activityService := tracker.NewActivityService(store)
+	trackerHandler := tracker.NewHandler(applicationService, taskService, activityService)
 
-	trackerHandler := tracker.NewHandler(
-		applicationService,
-		taskService,
-		activityService,
-	)
+	projectService := tracker.NewProjectService(store)
+	projectHandler := tracker.NewProjectHandler(projectService)
+
 	reminderService := tracker.NewReminderService(store)
 	reminderHandler := tracker.NewReminderHandler(reminderService)
-
-	go refreshReminderQueueMetrics(runCtx, logger, reminderService, metrics)
 
 	router := newRouter(
 		api,
@@ -91,6 +89,7 @@ func main() {
 		accessTokenService,
 		trackerHandler,
 		reminderHandler,
+		projectHandler,
 	)
 
 	server := &http.Server{

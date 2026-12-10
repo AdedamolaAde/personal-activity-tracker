@@ -17,6 +17,7 @@ func newRouter(
 	accessTokenService *auth.AccessTokenService,
 	trackerHandler *tracker.Handler,
 	reminderHandler *tracker.ReminderHandler,
+	projectHandler *tracker.ProjectHandler,
 ) http.Handler {
 	logger := api.logger
 	if logger == nil {
@@ -142,6 +143,27 @@ func newRouter(
 			return auth.RequireScope("activities:write", next)
 		}).Post("/api/v1/activities", trackerHandler.CreateActivity)
 
+		// Projects.
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("projects:read", next)
+		}).Get("/api/v1/projects", projectHandler.ListProjects)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("projects:read", next)
+		}).Get("/api/v1/projects/{projectID}", projectHandler.GetProject)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("projects:write", next)
+		}).Post("/api/v1/projects", projectHandler.CreateProject)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("projects:write", next)
+		}).Put("/api/v1/projects/{projectID}", projectHandler.UpdateProject)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("projects:write", next)
+		}).Delete("/api/v1/projects/{projectID}", projectHandler.ArchiveProject)
+
 		// Reminders.
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("reminders:read", next)
@@ -178,6 +200,7 @@ func newRouter(
 			"/api/v1/reminders/{reminderID}",
 			reminderHandler.CancelReminder,
 		)
+
 	})
 
 	// Health and metrics. Metrics are intentionally unauthenticated but should

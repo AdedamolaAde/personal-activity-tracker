@@ -13,12 +13,14 @@ import (
 type Querier interface {
 	AcknowledgeReminder(ctx context.Context, arg AcknowledgeReminderParams) (Reminder, error)
 	ArchiveApplication(ctx context.Context, arg ArchiveApplicationParams) (int64, error)
+	ArchiveProject(ctx context.Context, arg ArchiveProjectParams) (int64, error)
 	ArchiveTask(ctx context.Context, arg ArchiveTaskParams) (int64, error)
 	CancelReminder(ctx context.Context, arg CancelReminderParams) (Reminder, error)
 	ClaimDueReminders(ctx context.Context, batchSize int32) ([]Reminder, error)
 	CreateAccessToken(ctx context.Context, arg CreateAccessTokenParams) (AccessToken, error)
 	CreateActivity(ctx context.Context, arg CreateActivityParams) (Activity, error)
 	CreateApplication(ctx context.Context, arg CreateApplicationParams) (CreateApplicationRow, error)
+	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateReminder(ctx context.Context, arg CreateReminderParams) (Reminder, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateTask(ctx context.Context, arg CreateTaskParams) (CreateTaskRow, error)
@@ -28,6 +30,7 @@ type Querier interface {
 	GetAccessTokenByHash(ctx context.Context, tokenHash string) (AccessToken, error)
 	GetActivityByID(ctx context.Context, arg GetActivityByIDParams) (Activity, error)
 	GetApplicationByID(ctx context.Context, arg GetApplicationByIDParams) (Application, error)
+	GetProjectByID(ctx context.Context, arg GetProjectByIDParams) (Project, error)
 	GetReminderByID(ctx context.Context, arg GetReminderByIDParams) (Reminder, error)
 	GetReminderQueueStats(ctx context.Context) (GetReminderQueueStatsRow, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash string) (Session, error)
@@ -38,6 +41,7 @@ type Querier interface {
 	ListActiveSessionsForUser(ctx context.Context, userID pgtype.UUID) ([]ListActiveSessionsForUserRow, error)
 	ListActivities(ctx context.Context, arg ListActivitiesParams) ([]Activity, error)
 	ListApplications(ctx context.Context, arg ListApplicationsParams) ([]Application, error)
+	ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error)
 	ListReminders(ctx context.Context, arg ListRemindersParams) ([]Reminder, error)
 	ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, error)
 	MarkReminderFailed(ctx context.Context, arg MarkReminderFailedParams) (Reminder, error)
@@ -46,6 +50,7 @@ type Querier interface {
 	RevokeAccessTokenForUser(ctx context.Context, arg RevokeAccessTokenForUserParams) (int64, error)
 	UpdateAccessTokenLastUsed(ctx context.Context, id pgtype.UUID) error
 	UpdateApplication(ctx context.Context, arg UpdateApplicationParams) (UpdateApplicationRow, error)
+	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdateSessionLastUsed(ctx context.Context, id pgtype.UUID) error
 	UpdateTask(ctx context.Context, arg UpdateTaskParams) (UpdateTaskRow, error)
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)

@@ -8,7 +8,7 @@ import (
 )
 
 func TestOperationalEndpointsAreUnauthenticated(t *testing.T) {
-	router := newRouter(&APIServer{}, nil, nil, nil, nil, nil)
+	router := newRouter(&APIServer{}, nil, nil, nil, nil, nil, nil)
 
 	t.Run("liveness", func(t *testing.T) {
 		response := httptest.NewRecorder()
