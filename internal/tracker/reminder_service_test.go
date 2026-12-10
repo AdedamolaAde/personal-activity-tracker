@@ -47,14 +47,20 @@ func TestScheduleReminderDefaultsToInApp(t *testing.T) {
 	}
 }
 
-func TestScheduleReminderUsesEmailWhenEnabled(t *testing.T) {
+func TestScheduleReminderDefaultsToInAppWhenEmailPreferenceEnabled(t *testing.T) {
 	var received generateddb.CreateReminderParams
 
 	repo := &reminderRepoMock{
 		userFn: func(_ context.Context, id pgtype.UUID) (generateddb.User, error) {
-			return generateddb.User{ID: id, EmailReminders: true}, nil
+			return generateddb.User{
+				ID:             id,
+				EmailReminders: true,
+			}, nil
 		},
-		createFn: func(_ context.Context, p generateddb.CreateReminderParams) (generateddb.Reminder, error) {
+		createFn: func(
+			_ context.Context,
+			p generateddb.CreateReminderParams,
+		) (generateddb.Reminder, error) {
 			received = p
 			return generateddb.Reminder{ID: handlerTestRecordID}, nil
 		},
@@ -62,16 +68,20 @@ func TestScheduleReminderUsesEmailWhenEnabled(t *testing.T) {
 
 	service := NewReminderService(repo)
 
-	_, err := service.Schedule(context.Background(), handlerTestUserID, ScheduleReminderInput{
-		TaskID:   handlerTestRecordID,
-		RemindAt: time.Now().Add(time.Hour),
-	})
+	_, err := service.Schedule(
+		context.Background(),
+		handlerTestUserID,
+		ScheduleReminderInput{
+			TaskID:   handlerTestRecordID,
+			RemindAt: time.Now().Add(time.Hour),
+		},
+	)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
 
-	if received.Channel == nil || *received.Channel != "email" {
-		t.Fatalf("expected email channel, got %v", received.Channel)
+	if received.Channel == nil || *received.Channel != "in_app" {
+		t.Fatalf("expected in_app channel, got %v", received.Channel)
 	}
 }
 
@@ -259,5 +269,33 @@ func TestListRemindersValidatesFilters(t *testing.T) {
 	})
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput for channel, got %v", err)
+	}
+}
+
+func TestScheduleReminderRejectsEmailWhenEnabled(t *testing.T) {
+	repo := &reminderRepoMock{
+		userFn: func(_ context.Context, id pgtype.UUID) (generateddb.User, error) {
+			return generateddb.User{
+				ID:             id,
+				EmailReminders: true,
+			}, nil
+		},
+	}
+
+	service := NewReminderService(repo)
+	channel := "email"
+
+	_, err := service.Schedule(
+		context.Background(),
+		handlerTestUserID,
+		ScheduleReminderInput{
+			TaskID:   handlerTestRecordID,
+			RemindAt: time.Now().Add(time.Hour),
+			Channel:  &channel,
+		},
+	)
+
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput, got %v", err)
 	}
 }

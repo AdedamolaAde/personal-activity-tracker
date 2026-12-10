@@ -98,7 +98,7 @@ func (s *ReminderService) Schedule(
 		return generateddb.Reminder{}, err
 	}
 
-	user, err := s.reminders.GetUserByID(ctx, userID)
+	_, err := s.reminders.GetUserByID(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return generateddb.Reminder{}, ErrNotFound
 	}
@@ -107,17 +107,14 @@ func (s *ReminderService) Schedule(
 	}
 
 	channel := "in_app"
-	if user.EmailReminders {
-		channel = "email"
-	}
 
 	if input.Channel != nil {
 		channel = *input.Channel
 	}
 
-	if channel == "email" && !user.EmailReminders {
+	if channel == "email" {
 		return generateddb.Reminder{}, fmt.Errorf(
-			"%w: email reminders are disabled for this account",
+			"%w: email reminder delivery is not configured",
 			ErrInvalidInput,
 		)
 	}
