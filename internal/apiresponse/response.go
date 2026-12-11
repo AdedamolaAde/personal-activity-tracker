@@ -10,16 +10,17 @@ import (
 
 // Stable machine-readable error codes.
 const (
-	CodeInvalidRequest   = "INVALID_REQUEST"
-	CodeValidationFailed = "VALIDATION_FAILED"
-	CodeUnauthorized     = "UNAUTHORIZED"
-	CodeForbidden        = "FORBIDDEN"
-	CodeNotFound         = "NOT_FOUND"
-	CodeConflict         = "CONFLICT"
-	CodeVersionConflict  = "VERSION_CONFLICT"
-	CodeRateLimited      = "RATE_LIMITED"
-	CodeMethodNotAllowed = "METHOD_NOT_ALLOWED"
-	CodeInternalError    = "INTERNAL_ERROR"
+	CodeInvalidRequest       = "INVALID_REQUEST"
+	CodeValidationFailed     = "VALIDATION_FAILED"
+	CodeUnauthorized         = "UNAUTHORIZED"
+	CodeForbidden            = "FORBIDDEN"
+	CodeNotFound             = "NOT_FOUND"
+	CodeConflict             = "CONFLICT"
+	CodeVersionConflict      = "VERSION_CONFLICT"
+	CodeRateLimited          = "RATE_LIMITED"
+	CodeMethodNotAllowed     = "METHOD_NOT_ALLOWED"
+	CodePreconditionRequired = "PRECONDITION_REQUIRED"
+	CodeInternalError        = "INTERNAL_ERROR"
 )
 
 type meta struct {
@@ -127,6 +128,8 @@ func CodeForStatus(status int) string {
 		return CodeConflict
 	case http.StatusPreconditionFailed:
 		return CodeVersionConflict
+	case http.StatusPreconditionRequired:
+		return CodePreconditionRequired
 	case http.StatusTooManyRequests:
 		return CodeRateLimited
 	default:

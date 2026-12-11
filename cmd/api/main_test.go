@@ -811,6 +811,26 @@ func performIntegrationRequest(
 	accessToken string,
 	body string,
 ) *httptest.ResponseRecorder {
+	return performIntegrationRequestWithHeaders(
+		router,
+		method,
+		path,
+		sessionToken,
+		accessToken,
+		body,
+		nil,
+	)
+}
+
+func performIntegrationRequestWithHeaders(
+	router http.Handler,
+	method string,
+	path string,
+	sessionToken string,
+	accessToken string,
+	body string,
+	headers map[string]string,
+) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(
 		method,
 		path,
@@ -829,6 +849,10 @@ func performIntegrationRequest(
 			"Authorization",
 			"Bearer "+accessToken,
 		)
+	}
+
+	for name, value := range headers {
+		request.Header.Set(name, value)
 	}
 
 	response := httptest.NewRecorder()
@@ -1077,13 +1101,16 @@ func TestRouterUpdateApplicationAcceptsWriteScope(t *testing.T) {
 		[]string{"applications:write"},
 	)
 
-	response := performIntegrationRequest(
+	response := performIntegrationRequestWithHeaders(
 		env.router,
 		http.MethodPut,
 		"/api/v1/applications/"+integrationApplicationID.String(),
 		"",
 		integrationAccessToken,
 		`{"role_title":"Backend Developer","status":"preparing","priority":"high","version":1}`,
+		map[string]string{
+			"If-Match": `"1"`,
+		},
 	)
 
 	if response.Code != http.StatusOK {
@@ -1566,13 +1593,16 @@ func TestRouterUpdateTaskAcceptsWriteScope(t *testing.T) {
 		[]string{"tasks:write"},
 	)
 
-	response := performIntegrationRequest(
+	response := performIntegrationRequestWithHeaders(
 		env.router,
 		http.MethodPut,
 		"/api/v1/tasks/"+integrationTaskID.String(),
 		"",
 		integrationAccessToken,
 		`{"title":"Updated task","status":"in_progress","priority":"high","version":1}`,
+		map[string]string{
+			"If-Match": `"1"`,
+		},
 	)
 
 	if response.Code != http.StatusOK {

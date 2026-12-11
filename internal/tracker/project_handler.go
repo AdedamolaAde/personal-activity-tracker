@@ -244,6 +244,7 @@ func (h *ProjectHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	setETag(w, result.Version)
 	writeSuccess(w, r, http.StatusOK, projectDTO(result))
 }
 
@@ -251,6 +252,11 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "projectID"))
 	if err != nil {
 		writeAPIError(w, r, http.StatusBadRequest, "invalid project ID")
+		return
+	}
+
+	expectedVersion, ok := requireIfMatch(w, r)
+	if !ok {
 		return
 	}
 
@@ -285,14 +291,16 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		TargetDate:    targetDate,
 		CompletedAt:   completedAt,
 		Tags:          request.Tags,
-		Version:       request.Version,
+		Version:       expectedVersion,
 	})
 	if err != nil {
 		respondServiceError(w, r, err, "update project")
 		return
 	}
 
+	setETag(w, result.Version)
 	writeSuccess(w, r, http.StatusOK, projectDTO(result))
+
 }
 
 func (h *ProjectHandler) ArchiveProject(w http.ResponseWriter, r *http.Request) {

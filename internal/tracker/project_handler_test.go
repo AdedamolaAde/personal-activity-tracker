@@ -314,17 +314,20 @@ func TestUpdateProjectHandlerSuccess(t *testing.T) {
 	}
 
 	handler := newProjectTestHandler(repo)
-	recorder := performAuthenticatedHandlerRequest(
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
 		http.MethodPut,
 		"/projects/{projectID}",
 		"/projects/"+handlerTestRecordID.String(),
 		`{
-			"name":"Updated Tracker",
-			"status":"completed",
-			"version":1,
-			"tags":["go"]
-		}`,
+		"name":"Updated Tracker",
+		"status":"completed",
+		"version":1,
+		"tags":["go"]
+	}`,
+		map[string]string{
+			"If-Match": `"1"`,
+		},
 		handler.UpdateProject,
 	)
 
@@ -360,17 +363,20 @@ func TestUpdateProjectHandlerRejectsInvalidDate(t *testing.T) {
 	}
 
 	handler := newProjectTestHandler(repo)
-	recorder := performAuthenticatedHandlerRequest(
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
 		http.MethodPut,
 		"/projects/{projectID}",
 		"/projects/"+handlerTestRecordID.String(),
 		`{
-			"name":"Project",
-			"status":"active",
-			"version":1,
-			"target_date":"not-a-date"
-		}`,
+		"name":"Project",
+		"status":"active",
+		"version":1,
+		"target_date":"not-a-date"
+	}`,
+		map[string]string{
+			"If-Match": `"1"`,
+		},
 		handler.UpdateProject,
 	)
 
@@ -401,16 +407,19 @@ func TestUpdateProjectHandlerVersionConflict(t *testing.T) {
 	}
 
 	handler := newProjectTestHandler(repo)
-	recorder := performAuthenticatedHandlerRequest(
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
 		http.MethodPut,
 		"/projects/{projectID}",
 		"/projects/"+handlerTestRecordID.String(),
 		`{
-			"name":"Project",
-			"status":"active",
-			"version":1
-		}`,
+		"name":"Project",
+		"status":"active",
+		"version":1
+	}`,
+		map[string]string{
+			"If-Match": `"1"`,
+		},
 		handler.UpdateProject,
 	)
 

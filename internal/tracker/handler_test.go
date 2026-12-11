@@ -88,6 +88,28 @@ func performAuthenticatedHandlerRequest(
 ) *httptest.ResponseRecorder {
 	t.Helper()
 
+	return performAuthenticatedHandlerRequestWithHeaders(
+		t,
+		method,
+		route,
+		path,
+		body,
+		nil,
+		handler,
+	)
+}
+
+func performAuthenticatedHandlerRequestWithHeaders(
+	t *testing.T,
+	method string,
+	route string,
+	path string,
+	body string,
+	headers map[string]string,
+	handler http.HandlerFunc,
+) *httptest.ResponseRecorder {
+	t.Helper()
+
 	router := chi.NewRouter()
 	router.Method(method, route, handler)
 
@@ -118,8 +140,11 @@ func performAuthenticatedHandlerRequest(
 		Value: "test-session-token",
 	})
 
-	recorder := httptest.NewRecorder()
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
 
+	recorder := httptest.NewRecorder()
 	authenticatedHandler.ServeHTTP(recorder, request)
 
 	return recorder
@@ -774,12 +799,17 @@ func TestUpdateApplicationHandlerSuccess(t *testing.T) {
 		NewActivityService(&activityRepoMock{}),
 	)
 
-	recorder := performAuthenticatedHandlerRequest(
+	body := `{"role_title":"Backend Developer","status":"preparing","priority":"high","version":3}`
+
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
 		http.MethodPut,
 		"/applications/{applicationID}",
 		"/applications/"+handlerTestRecordID.String(),
-		`{"role_title":"Backend Engineer","status":"interview","priority":"high","version":3}`,
+		body,
+		map[string]string{
+			"If-Match": `"3"`,
+		},
 		handler.UpdateApplication,
 	)
 
@@ -799,14 +829,13 @@ func TestUpdateApplicationHandlerSuccess(t *testing.T) {
 		t.Fatalf("expected version 3, got %d", received.Version)
 	}
 
-	if received.RoleTitle != "Backend Engineer" {
+	if received.RoleTitle != "Backend Developer" {
 		t.Fatalf("unexpected role title: %q", received.RoleTitle)
 	}
 
-	if received.Status != "interview" || received.Priority != "high" {
+	if received.Status != "preparing" || received.Priority != "high" {
 		t.Fatalf("unexpected status or priority: %s, %s", received.Status, received.Priority)
 	}
-
 	if string(received.Metadata) != `{}` {
 		t.Fatalf("expected default metadata, got %s", received.Metadata)
 	}
@@ -839,12 +868,15 @@ func TestUpdateTaskHandlerSuccess(t *testing.T) {
 		NewActivityService(&activityRepoMock{}),
 	)
 
-	recorder := performAuthenticatedHandlerRequest(
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
 		http.MethodPut,
 		"/tasks/{taskID}",
 		"/tasks/"+handlerTestRecordID.String(),
 		`{"title":"Finish documentation","status":"in_progress","priority":"high","version":4}`,
+		map[string]string{
+			"If-Match": `"4"`,
+		},
 		handler.UpdateTask,
 	)
 

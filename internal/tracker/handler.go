@@ -556,6 +556,7 @@ func (h *Handler) getApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	setETag(w, result.Version)
 	writeSuccess(w, r, http.StatusOK, applicationDTO(result))
 }
 
@@ -563,6 +564,11 @@ func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "applicationID"))
 	if err != nil {
 		writeAPIError(w, r, http.StatusBadRequest, "invalid application ID")
+		return
+	}
+
+	expectedVersion, ok := requireIfMatch(w, r)
+	if !ok {
 		return
 	}
 
@@ -612,13 +618,14 @@ func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
 		Notes:          request.Notes,
 		Tags:           request.Tags,
 		Metadata:       request.Metadata,
-		Version:        request.Version,
+		Version:        expectedVersion,
 	})
 	if err != nil {
 		respondServiceError(w, r, err, "update application")
 		return
 	}
 
+	setETag(w, result.Version)
 	writeSuccess(w, r, http.StatusOK, applicationDTO(result))
 }
 
@@ -846,6 +853,7 @@ func (h *Handler) GetTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	setETag(w, result.Version)
 	writeSuccess(w, r, http.StatusOK, taskDTO(result))
 }
 
@@ -853,6 +861,11 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "taskID"))
 	if err != nil {
 		writeAPIError(w, r, http.StatusBadRequest, "invalid task ID")
+		return
+	}
+
+	expectedVersion, ok := requireIfMatch(w, r)
+	if !ok {
 		return
 	}
 
@@ -900,13 +913,14 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		DueAt:         dueAt,
 		StartedAt:     startedAt,
 		CompletedAt:   completedAt,
-		Version:       request.Version,
+		Version:       expectedVersion,
 	})
 	if err != nil {
 		respondServiceError(w, r, err, "update task")
 		return
 	}
 
+	setETag(w, result.Version)
 	writeSuccess(w, r, http.StatusOK, taskDTO(result))
 }
 

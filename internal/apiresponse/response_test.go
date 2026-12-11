@@ -150,15 +150,16 @@ func TestWriteErrorOmitsEmptyFields(t *testing.T) {
 
 func TestCodeForStatus(t *testing.T) {
 	cases := map[int]string{
-		http.StatusBadRequest:          CodeInvalidRequest,
-		http.StatusUnauthorized:        CodeUnauthorized,
-		http.StatusForbidden:           CodeForbidden,
-		http.StatusNotFound:            CodeNotFound,
-		http.StatusMethodNotAllowed:    CodeMethodNotAllowed,
-		http.StatusConflict:            CodeConflict,
-		http.StatusPreconditionFailed:  CodeVersionConflict,
-		http.StatusTooManyRequests:     CodeRateLimited,
-		http.StatusInternalServerError: CodeInternalError,
+		http.StatusBadRequest:           CodeInvalidRequest,
+		http.StatusUnauthorized:         CodeUnauthorized,
+		http.StatusForbidden:            CodeForbidden,
+		http.StatusNotFound:             CodeNotFound,
+		http.StatusMethodNotAllowed:     CodeMethodNotAllowed,
+		http.StatusConflict:             CodeConflict,
+		http.StatusPreconditionFailed:   CodeVersionConflict,
+		http.StatusTooManyRequests:      CodeRateLimited,
+		http.StatusInternalServerError:  CodeInternalError,
+		http.StatusPreconditionRequired: CodePreconditionRequired,
 	}
 
 	for status, expected := range cases {
