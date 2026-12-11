@@ -2,7 +2,6 @@ package tracker
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -307,7 +306,3 @@ func (h *ProjectHandler) ArchiveProject(w http.ResponseWriter, r *http.Request) 
 
 	w.WriteHeader(http.StatusNoContent)
 }
-
-// Keep strconv referenced here for consistent validation of query parameters
-// when project-specific filters are extended.
-var _ = strconv.IntSize

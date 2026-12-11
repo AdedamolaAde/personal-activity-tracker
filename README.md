@@ -1,0 +1,33 @@
+# Personal Activity & Application Tracker
+
+A Go API for tracking job applications, projects, tasks, activities, and
+reminders.
+
+## Configuration
+
+The API and worker read configuration from environment variables.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DATABASE_URL` | none (required) | PostgreSQL connection string. |
+| `LOG_LEVEL` | `info` | Structured log level (`debug`, `info`, `warn`, `error`). |
+| `COOKIE_SECURE` | `false` | Set `true` to mark session cookies `Secure` behind HTTPS. |
+| `EMAIL_DELIVERY_ENABLED` | `false` | Allow reminders to use the `email` channel. Leave `false` until an email provider is configured. |
+| `WORKER_METRICS_ADDR` | `:9091` | Worker metrics and health server address. |
+
+### Email reminders
+
+`EMAIL_DELIVERY_ENABLED` gates the email channel for both manually scheduled
+and automatically generated reminders. When it is `false`, automatically
+generated reminders use `in_app` even if a user has `email_reminders` enabled,
+and manual scheduling with `channel: email` returns a validation error.
+
+## Development
+
+```sh
+go build ./...
+go test ./...
+sqlc generate
+```
+
+Integration tests require `DATABASE_URL` and are skipped otherwise.

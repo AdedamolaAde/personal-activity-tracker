@@ -118,7 +118,9 @@ WITH new_application AS (
         application.deadline_at - make_interval(mins => offsets.offset_minutes),
         application.deadline_at - make_interval(mins => offsets.offset_minutes),
         CASE
-            WHEN owner.email_reminders THEN 'email'
+            WHEN owner.email_reminders
+                AND $19::boolean
+                THEN 'email'
             ELSE 'in_app'
         END
     FROM new_application AS application
@@ -134,24 +136,25 @@ SELECT id, user_id, company_id, role_title, employment_type, work_mode, location
 `
 
 type CreateApplicationParams struct {
-	UserID         pgtype.UUID        `json:"user_id"`
-	CompanyID      pgtype.UUID        `json:"company_id"`
-	RoleTitle      string             `json:"role_title"`
-	EmploymentType *string            `json:"employment_type"`
-	WorkMode       *string            `json:"work_mode"`
-	Location       *string            `json:"location"`
-	JobUrl         *string            `json:"job_url"`
-	Source         *string            `json:"source"`
-	Status         *string            `json:"status"`
-	Priority       *string            `json:"priority"`
-	DeadlineAt     pgtype.Timestamptz `json:"deadline_at"`
-	AppliedAt      pgtype.Timestamptz `json:"applied_at"`
-	NextFollowUpAt pgtype.Timestamptz `json:"next_follow_up_at"`
-	ContactName    *string            `json:"contact_name"`
-	ContactEmail   *string            `json:"contact_email"`
-	Notes          *string            `json:"notes"`
-	Tags           []string           `json:"tags"`
-	Metadata       []byte             `json:"metadata"`
+	UserID               pgtype.UUID        `json:"user_id"`
+	CompanyID            pgtype.UUID        `json:"company_id"`
+	RoleTitle            string             `json:"role_title"`
+	EmploymentType       *string            `json:"employment_type"`
+	WorkMode             *string            `json:"work_mode"`
+	Location             *string            `json:"location"`
+	JobUrl               *string            `json:"job_url"`
+	Source               *string            `json:"source"`
+	Status               *string            `json:"status"`
+	Priority             *string            `json:"priority"`
+	DeadlineAt           pgtype.Timestamptz `json:"deadline_at"`
+	AppliedAt            pgtype.Timestamptz `json:"applied_at"`
+	NextFollowUpAt       pgtype.Timestamptz `json:"next_follow_up_at"`
+	ContactName          *string            `json:"contact_name"`
+	ContactEmail         *string            `json:"contact_email"`
+	Notes                *string            `json:"notes"`
+	Tags                 []string           `json:"tags"`
+	Metadata             []byte             `json:"metadata"`
+	EmailDeliveryEnabled bool               `json:"email_delivery_enabled"`
 }
 
 type CreateApplicationRow struct {
@@ -202,6 +205,7 @@ func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationPa
 		arg.Notes,
 		arg.Tags,
 		arg.Metadata,
+		arg.EmailDeliveryEnabled,
 	)
 	var i CreateApplicationRow
 	err := row.Scan(
@@ -463,7 +467,9 @@ WITH previous AS (
                 AND updated.deadline_at - make_interval(mins => offsets.offset_minutes) > now()
                 AND reminders.remind_at = updated.deadline_at - make_interval(mins => offsets.offset_minutes)
                 AND reminders.channel = CASE
-                    WHEN owner.email_reminders THEN 'email'
+                    WHEN owner.email_reminders
+                        AND $21::boolean
+                        THEN 'email'
                     ELSE 'in_app'
                 END
           )
@@ -483,7 +489,9 @@ WITH previous AS (
         application.deadline_at - make_interval(mins => offsets.offset_minutes),
         application.deadline_at - make_interval(mins => offsets.offset_minutes),
         CASE
-            WHEN owner.email_reminders THEN 'email'
+            WHEN owner.email_reminders
+                AND $21::boolean
+                THEN 'email'
             ELSE 'in_app'
         END
     FROM updated AS application
@@ -500,26 +508,27 @@ SELECT id, user_id, company_id, role_title, employment_type, work_mode, location
 `
 
 type UpdateApplicationParams struct {
-	ID             pgtype.UUID        `json:"id"`
-	UserID         pgtype.UUID        `json:"user_id"`
-	Version        int32              `json:"version"`
-	CompanyID      pgtype.UUID        `json:"company_id"`
-	RoleTitle      string             `json:"role_title"`
-	EmploymentType *string            `json:"employment_type"`
-	WorkMode       *string            `json:"work_mode"`
-	Location       *string            `json:"location"`
-	JobUrl         *string            `json:"job_url"`
-	Source         *string            `json:"source"`
-	Status         string             `json:"status"`
-	Priority       string             `json:"priority"`
-	DeadlineAt     pgtype.Timestamptz `json:"deadline_at"`
-	AppliedAt      pgtype.Timestamptz `json:"applied_at"`
-	NextFollowUpAt pgtype.Timestamptz `json:"next_follow_up_at"`
-	ContactName    *string            `json:"contact_name"`
-	ContactEmail   *string            `json:"contact_email"`
-	Notes          string             `json:"notes"`
-	Tags           []string           `json:"tags"`
-	Metadata       []byte             `json:"metadata"`
+	ID                   pgtype.UUID        `json:"id"`
+	UserID               pgtype.UUID        `json:"user_id"`
+	Version              int32              `json:"version"`
+	CompanyID            pgtype.UUID        `json:"company_id"`
+	RoleTitle            string             `json:"role_title"`
+	EmploymentType       *string            `json:"employment_type"`
+	WorkMode             *string            `json:"work_mode"`
+	Location             *string            `json:"location"`
+	JobUrl               *string            `json:"job_url"`
+	Source               *string            `json:"source"`
+	Status               string             `json:"status"`
+	Priority             string             `json:"priority"`
+	DeadlineAt           pgtype.Timestamptz `json:"deadline_at"`
+	AppliedAt            pgtype.Timestamptz `json:"applied_at"`
+	NextFollowUpAt       pgtype.Timestamptz `json:"next_follow_up_at"`
+	ContactName          *string            `json:"contact_name"`
+	ContactEmail         *string            `json:"contact_email"`
+	Notes                string             `json:"notes"`
+	Tags                 []string           `json:"tags"`
+	Metadata             []byte             `json:"metadata"`
+	EmailDeliveryEnabled bool               `json:"email_delivery_enabled"`
 }
 
 type UpdateApplicationRow struct {
@@ -572,6 +581,7 @@ func (q *Queries) UpdateApplication(ctx context.Context, arg UpdateApplicationPa
 		arg.Notes,
 		arg.Tags,
 		arg.Metadata,
+		arg.EmailDeliveryEnabled,
 	)
 	var i UpdateApplicationRow
 	err := row.Scan(

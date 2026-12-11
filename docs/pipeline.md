@@ -1,0 +1,155 @@
+# Delivery Pipeline: Next 5 Tasks
+
+Baseline: 11 December 2026.
+
+Current state after `a3a8f7d` and `1e93487`:
+
+- Implemented: auth/sessions/tokens, profile settings, applications, tasks,
+  activities, reminders, projects, observability.
+- Projects are documented in OpenAPI and covered by handler, router, and
+  PostgreSQL integration tests.
+- `EMAIL_DELIVERY_ENABLED` (default `false`) gates the email channel for both
+  manually scheduled and automatically generated reminders.
+- The API still uses bare DTOs, `PUT` plus a body `version`, and `409`
+  conflicts instead of the design's envelopes, `PATCH` + `If-Match`, and `412`.
+- Not implemented yet: companies, application events/history, dashboard,
+  agenda, insights, capture, import/export, CSRF, rate limiting, the
+  registration switch, frontend, CLI.
+
+Each task below is independently shippable. Complete them in order.
+
+---
+
+## Task 1 — ✅ Complete: stabilize the projects slice and reminder channels
+
+**Goal:** leave the newly added projects module fully documented and verified,
+and remove the email-reminder inconsistency.
+
+Scope:
+
+- Add `/api/v1/projects` and `/api/v1/projects/{projectID}` to
+  `api/openapi.yaml`, including request/response schemas and the
+  `projects:read` / `projects:write` access-token scopes.
+- Add real-PostgreSQL integration tests for projects: create, list, search,
+  get, version-conflict update, archive, tenant isolation, and project links
+  from tasks/activities.
+- Remove the `strconv.IntSize` placeholder hack in
+  `internal/tracker/project_handler.go`.
+- Reconcile reminder channel selection:
+  - manual scheduling rejects `email`,
+  - automatic generation still chooses `email` when `email_reminders` is true.
+  - Introduce an explicit `EMAIL_DELIVERY_ENABLED` setting (default false) or
+    force automatic generation to `in_app` until a provider exists. Use one
+    rule for manual and automatic reminders and document it.
+
+Acceptance:
+
+- `sqlc diff`, `gofmt`, `go vet`, and `go test -race ./...` pass.
+- Project SQL passes against a disposable PostgreSQL cluster.
+- OpenAPI parses and documents every project route and scope.
+- Enabling `email_reminders` cannot produce undeliverable email reminders
+  before an email provider is configured.
+
+---
+
+## Task 2 — API envelopes, request IDs, and pagination metadata
+
+**Goal:** make success and error responses match the design's single contract.
+
+Scope:
+
+- Success: `{ "data": ..., "meta": { "request_id": ... } }`.
+- Lists: add `page`, `page_size`, and `total` to `meta`.
+- Errors: `{ "error": { "code", "message", "fields", "request_id" } }`.
+- Read the request ID from `requestmeta` so headers and bodies agree.
+- Update `writeJSON`, `writeError`, `writeAPIError`, and every handler.
+- Update OpenAPI response schemas and all handler/router tests.
+
+Acceptance:
+
+- No endpoint returns a bare DTO or a bare `{ "error": "..." }`.
+- Errors carry `request_id`, a stable machine-readable code, and field details
+  where validation failed.
+- Pagination metadata is present and documented for every list endpoint.
+
+---
+
+## Task 3 — PATCH, ETag, If-Match, and 412 conflicts
+
+**Goal:** implement optimistic concurrency the way the design specifies.
+
+Scope:
+
+- Convert application, task, and project updates from `PUT` with a body
+  `version` to `PATCH` with partial fields.
+- Require `If-Match` for versioned updates, return the new `ETag`, and return
+  `412 VERSION_CONFLICT` when the stored version is stale.
+- Remove `version` from update request bodies; keep it in responses.
+- Define and document behavior when `If-Match` is missing.
+- Update OpenAPI, handlers, services, and conflict tests.
+
+Acceptance:
+
+- Stale writes return `412`, not `409`.
+- Successful updates return the new `ETag` and version.
+- Two-tab/two-client conflict scenarios are covered by tests.
+- `PUT` is no longer documented for these resources.
+
+---
+
+## Task 4 — Companies CRUD and application company linkage
+
+**Goal:** add the last missing core record and make `applications.company_id`
+usable.
+
+Scope:
+
+- Add `sql/queries/companies.sql`, sqlc-generated methods, a company service,
+  handlers, and routes for list/get/create/update/archive.
+- Support name search, watch status, tags, pagination, versioning, and archive.
+- Add `companies:read` / `companies:write` token scopes and OpenAPI schemas.
+- Verify application create/update validates that `company_id` belongs to the
+  authenticated user, and add tests for cross-tenant rejection.
+- Add real-PostgreSQL integration tests.
+
+Acceptance:
+
+- Companies can be created, watched, searched, updated, and archived.
+- Applications can only reference the caller's companies.
+- Cross-tenant IDs return `404`, not `403`.
+- OpenAPI and integration tests cover the module.
+
+---
+
+## Task 5 — Application timeline and events
+
+**Goal:** expose the history that application writes already record.
+
+Scope:
+
+- Add queries to list application events in chronological order and insert a
+  manual event.
+- Include status history in `GET /api/v1/applications/{applicationID}`.
+- Add `POST /api/v1/applications/{applicationID}/events` for `note_added`,
+  `follow_up`, `interview`, `assessment`, and `other`.
+- Validate event type, description, and ownership.
+- Update OpenAPI with event schemas and tests for ordering, tenant isolation,
+  and created/status-changed history.
+
+Acceptance:
+
+- Application detail shows the full event history.
+- Manual events persist in the correct application timeline.
+- Event creation cannot cross tenant boundaries.
+- Status changes already written by existing queries appear in history.
+
+---
+
+## Queued after this pipeline
+
+- Dashboard and agenda read models.
+- Capture with `Idempotency-Key` replay protection.
+- Insights: funnel, heatmap, time in stage, streaks.
+- CSRF, login/capture rate limiting, and the registration-disable switch.
+- Email delivery provider and cleanup job for idempotency keys.
+- React/TypeScript frontend and CLI (`cmd/track`).

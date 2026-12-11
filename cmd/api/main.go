@@ -62,6 +62,9 @@ func main() {
 	sessionService := auth.NewSessionService(api.queries)
 	accessTokenService := auth.NewAccessTokenService(api.queries)
 	secureCookies := os.Getenv("COOKIE_SECURE") == "true"
+	// Email delivery stays off until an email provider is configured. The
+	// setting gates both automatic and manually scheduled email reminders.
+	emailDeliveryEnabled := os.Getenv("EMAIL_DELIVERY_ENABLED") == "true"
 
 	authHandler := auth.NewHandler(
 		authService,
@@ -71,15 +74,24 @@ func main() {
 	)
 	store := tracker.NewStore(api.queries)
 
-	applicationService := tracker.NewApplicationService(store)
-	taskService := tracker.NewTaskService(store)
+	applicationService := tracker.NewApplicationService(
+		store,
+		tracker.WithEmailDeliveryEnabled(emailDeliveryEnabled),
+	)
+	taskService := tracker.NewTaskService(
+		store,
+		tracker.WithEmailDeliveryEnabled(emailDeliveryEnabled),
+	)
 	activityService := tracker.NewActivityService(store)
 	trackerHandler := tracker.NewHandler(applicationService, taskService, activityService)
 
 	projectService := tracker.NewProjectService(store)
 	projectHandler := tracker.NewProjectHandler(projectService)
 
-	reminderService := tracker.NewReminderService(store)
+	reminderService := tracker.NewReminderService(
+		store,
+		tracker.WithEmailDeliveryEnabled(emailDeliveryEnabled),
+	)
 	reminderHandler := tracker.NewReminderHandler(reminderService)
 
 	router := newRouter(

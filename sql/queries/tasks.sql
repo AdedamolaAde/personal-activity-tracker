@@ -35,7 +35,9 @@ WITH new_task AS (
         task.due_at - make_interval(mins => offsets.offset_minutes),
         task.due_at - make_interval(mins => offsets.offset_minutes),
         CASE
-            WHEN owner.email_reminders THEN 'email'
+            WHEN owner.email_reminders
+                AND sqlc.arg(email_delivery_enabled)::boolean
+                THEN 'email'
             ELSE 'in_app'
         END
     FROM new_task AS task
@@ -167,7 +169,9 @@ WITH updated AS (
                 AND updated.due_at - make_interval(mins => offsets.offset_minutes) > now()
                 AND reminders.remind_at = updated.due_at - make_interval(mins => offsets.offset_minutes)
                 AND reminders.channel = CASE
-                    WHEN owner.email_reminders THEN 'email'
+                    WHEN owner.email_reminders
+                        AND sqlc.arg(email_delivery_enabled)::boolean
+                        THEN 'email'
                     ELSE 'in_app'
                 END
           )
@@ -187,7 +191,9 @@ WITH updated AS (
         task.due_at - make_interval(mins => offsets.offset_minutes),
         task.due_at - make_interval(mins => offsets.offset_minutes),
         CASE
-            WHEN owner.email_reminders THEN 'email'
+            WHEN owner.email_reminders
+                AND sqlc.arg(email_delivery_enabled)::boolean
+                THEN 'email'
             ELSE 'in_app'
         END
     FROM updated AS task

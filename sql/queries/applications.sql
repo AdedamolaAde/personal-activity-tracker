@@ -69,7 +69,9 @@ WITH new_application AS (
         application.deadline_at - make_interval(mins => offsets.offset_minutes),
         application.deadline_at - make_interval(mins => offsets.offset_minutes),
         CASE
-            WHEN owner.email_reminders THEN 'email'
+            WHEN owner.email_reminders
+                AND sqlc.arg(email_delivery_enabled)::boolean
+                THEN 'email'
             ELSE 'in_app'
         END
     FROM new_application AS application
@@ -207,7 +209,9 @@ WITH previous AS (
                 AND updated.deadline_at - make_interval(mins => offsets.offset_minutes) > now()
                 AND reminders.remind_at = updated.deadline_at - make_interval(mins => offsets.offset_minutes)
                 AND reminders.channel = CASE
-                    WHEN owner.email_reminders THEN 'email'
+                    WHEN owner.email_reminders
+                        AND sqlc.arg(email_delivery_enabled)::boolean
+                        THEN 'email'
                     ELSE 'in_app'
                 END
           )
@@ -227,7 +231,9 @@ WITH previous AS (
         application.deadline_at - make_interval(mins => offsets.offset_minutes),
         application.deadline_at - make_interval(mins => offsets.offset_minutes),
         CASE
-            WHEN owner.email_reminders THEN 'email'
+            WHEN owner.email_reminders
+                AND sqlc.arg(email_delivery_enabled)::boolean
+                THEN 'email'
             ELSE 'in_app'
         END
     FROM updated AS application

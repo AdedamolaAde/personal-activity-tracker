@@ -30,11 +30,18 @@ type ApplicationRepository interface {
 }
 
 type ApplicationService struct {
-	applications ApplicationRepository
+	applications         ApplicationRepository
+	emailDeliveryEnabled bool
 }
 
-func NewApplicationService(repo ApplicationRepository) *ApplicationService {
-	return &ApplicationService{applications: repo}
+func NewApplicationService(
+	repo ApplicationRepository,
+	options ...ServiceOption,
+) *ApplicationService {
+	return &ApplicationService{
+		applications:         repo,
+		emailDeliveryEnabled: newServiceOptions(options).emailDeliveryEnabled,
+	}
 }
 
 type CreateApplicationInput struct {
@@ -111,24 +118,25 @@ func (s *ApplicationService) Create(
 	}
 
 	result, err := s.applications.CreateApplication(ctx, generateddb.CreateApplicationParams{
-		UserID:         userID,
-		CompanyID:      optionalUUID(input.CompanyID),
-		RoleTitle:      input.RoleTitle,
-		EmploymentType: optionalString(input.EmploymentType),
-		WorkMode:       optionalString(input.WorkMode),
-		Location:       optionalString(input.Location),
-		JobUrl:         optionalString(input.JobURL),
-		Source:         optionalString(input.Source),
-		Status:         optionalString(input.Status),
-		Priority:       optionalString(input.Priority),
-		DeadlineAt:     input.DeadlineAt,
-		AppliedAt:      input.AppliedAt,
-		NextFollowUpAt: input.NextFollowUpAt,
-		ContactName:    optionalString(input.ContactName),
-		ContactEmail:   optionalString(input.ContactEmail),
-		Notes:          optionalString(input.Notes),
-		Tags:           input.Tags,
-		Metadata:       input.Metadata,
+		UserID:               userID,
+		CompanyID:            optionalUUID(input.CompanyID),
+		RoleTitle:            input.RoleTitle,
+		EmploymentType:       optionalString(input.EmploymentType),
+		WorkMode:             optionalString(input.WorkMode),
+		Location:             optionalString(input.Location),
+		JobUrl:               optionalString(input.JobURL),
+		Source:               optionalString(input.Source),
+		Status:               optionalString(input.Status),
+		Priority:             optionalString(input.Priority),
+		DeadlineAt:           input.DeadlineAt,
+		AppliedAt:            input.AppliedAt,
+		NextFollowUpAt:       input.NextFollowUpAt,
+		ContactName:          optionalString(input.ContactName),
+		ContactEmail:         optionalString(input.ContactEmail),
+		Notes:                optionalString(input.Notes),
+		Tags:                 input.Tags,
+		Metadata:             input.Metadata,
+		EmailDeliveryEnabled: s.emailDeliveryEnabled,
 	})
 	if err != nil {
 		return generateddb.Application{}, mapDatabaseError(fmt.Errorf("create application: %w", err))
@@ -230,26 +238,27 @@ func (s *ApplicationService) Update(
 	}
 
 	result, err := s.applications.UpdateApplication(ctx, generateddb.UpdateApplicationParams{
-		CompanyID:      optionalUUID(input.CompanyID),
-		RoleTitle:      input.RoleTitle,
-		EmploymentType: optionalString(input.EmploymentType),
-		WorkMode:       optionalString(input.WorkMode),
-		Location:       optionalString(input.Location),
-		JobUrl:         optionalString(input.JobURL),
-		Source:         optionalString(input.Source),
-		Status:         input.Status,
-		Priority:       input.Priority,
-		DeadlineAt:     input.DeadlineAt,
-		AppliedAt:      input.AppliedAt,
-		NextFollowUpAt: input.NextFollowUpAt,
-		ContactName:    optionalString(input.ContactName),
-		ContactEmail:   optionalString(input.ContactEmail),
-		Notes:          input.Notes,
-		Tags:           input.Tags,
-		Metadata:       input.Metadata,
-		ID:             id,
-		UserID:         userID,
-		Version:        input.Version,
+		CompanyID:            optionalUUID(input.CompanyID),
+		RoleTitle:            input.RoleTitle,
+		EmploymentType:       optionalString(input.EmploymentType),
+		WorkMode:             optionalString(input.WorkMode),
+		Location:             optionalString(input.Location),
+		JobUrl:               optionalString(input.JobURL),
+		Source:               optionalString(input.Source),
+		Status:               input.Status,
+		Priority:             input.Priority,
+		DeadlineAt:           input.DeadlineAt,
+		AppliedAt:            input.AppliedAt,
+		NextFollowUpAt:       input.NextFollowUpAt,
+		ContactName:          optionalString(input.ContactName),
+		ContactEmail:         optionalString(input.ContactEmail),
+		Notes:                input.Notes,
+		Tags:                 input.Tags,
+		Metadata:             input.Metadata,
+		ID:                   id,
+		UserID:               userID,
+		Version:              input.Version,
+		EmailDeliveryEnabled: s.emailDeliveryEnabled,
 	})
 
 	if errors.Is(err, pgx.ErrNoRows) {

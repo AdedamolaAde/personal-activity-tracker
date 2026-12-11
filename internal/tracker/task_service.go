@@ -22,11 +22,18 @@ type TaskRepository interface {
 }
 
 type TaskService struct {
-	tasks TaskRepository
+	tasks                TaskRepository
+	emailDeliveryEnabled bool
 }
 
-func NewTaskService(repo TaskRepository) *TaskService {
-	return &TaskService{tasks: repo}
+func NewTaskService(
+	repo TaskRepository,
+	options ...ServiceOption,
+) *TaskService {
+	return &TaskService{
+		tasks:                repo,
+		emailDeliveryEnabled: newServiceOptions(options).emailDeliveryEnabled,
+	}
 }
 
 type CreateTaskInput struct {
@@ -81,14 +88,15 @@ func (s *TaskService) Create(
 	}
 
 	result, err := s.tasks.CreateTask(ctx, generateddb.CreateTaskParams{
-		UserID:        userID,
-		ProjectID:     optionalUUID(input.ProjectID),
-		ApplicationID: optionalUUID(input.ApplicationID),
-		Title:         input.Title,
-		Description:   optionalString(input.Description),
-		Status:        optionalString(input.Status),
-		Priority:      optionalString(input.Priority),
-		DueAt:         input.DueAt,
+		UserID:               userID,
+		ProjectID:            optionalUUID(input.ProjectID),
+		ApplicationID:        optionalUUID(input.ApplicationID),
+		Title:                input.Title,
+		Description:          optionalString(input.Description),
+		Status:               optionalString(input.Status),
+		Priority:             optionalString(input.Priority),
+		DueAt:                input.DueAt,
+		EmailDeliveryEnabled: s.emailDeliveryEnabled,
 	})
 	if err != nil {
 		return generateddb.Task{}, mapDatabaseError(fmt.Errorf("create task: %w", err))
@@ -174,18 +182,19 @@ func (s *TaskService) Update(
 	}
 
 	result, err := s.tasks.UpdateTask(ctx, generateddb.UpdateTaskParams{
-		ProjectID:     optionalUUID(input.ProjectID),
-		ApplicationID: optionalUUID(input.ApplicationID),
-		Title:         input.Title,
-		Description:   input.Description,
-		Status:        input.Status,
-		Priority:      input.Priority,
-		DueAt:         input.DueAt,
-		StartedAt:     input.StartedAt,
-		CompletedAt:   input.CompletedAt,
-		ID:            id,
-		UserID:        userID,
-		Version:       input.Version,
+		ProjectID:            optionalUUID(input.ProjectID),
+		ApplicationID:        optionalUUID(input.ApplicationID),
+		Title:                input.Title,
+		Description:          input.Description,
+		Status:               input.Status,
+		Priority:             input.Priority,
+		DueAt:                input.DueAt,
+		StartedAt:            input.StartedAt,
+		CompletedAt:          input.CompletedAt,
+		ID:                   id,
+		UserID:               userID,
+		Version:              input.Version,
+		EmailDeliveryEnabled: s.emailDeliveryEnabled,
 	})
 
 	if errors.Is(err, pgx.ErrNoRows) {

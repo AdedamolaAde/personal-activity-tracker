@@ -43,11 +43,18 @@ type ReminderRepository interface {
 // ReminderService manages user-facing reminders and the state transitions the
 // worker needs to deliver them safely.
 type ReminderService struct {
-	reminders ReminderRepository
+	reminders            ReminderRepository
+	emailDeliveryEnabled bool
 }
 
-func NewReminderService(repo ReminderRepository) *ReminderService {
-	return &ReminderService{reminders: repo}
+func NewReminderService(
+	repo ReminderRepository,
+	options ...ServiceOption,
+) *ReminderService {
+	return &ReminderService{
+		reminders:            repo,
+		emailDeliveryEnabled: newServiceOptions(options).emailDeliveryEnabled,
+	}
 }
 
 type ScheduleReminderInput struct {
@@ -98,7 +105,7 @@ func (s *ReminderService) Schedule(
 		return generateddb.Reminder{}, err
 	}
 
-	_, err := s.reminders.GetUserByID(ctx, userID)
+	user, err := s.reminders.GetUserByID(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return generateddb.Reminder{}, ErrNotFound
 	}
@@ -107,12 +114,15 @@ func (s *ReminderService) Schedule(
 	}
 
 	channel := "in_app"
+	if s.emailDeliveryEnabled && user.EmailReminders {
+		channel = "email"
+	}
 
 	if input.Channel != nil {
 		channel = *input.Channel
 	}
 
-	if channel == "email" {
+	if channel == "email" && !s.emailDeliveryEnabled {
 		return generateddb.Reminder{}, fmt.Errorf(
 			"%w: email reminder delivery is not configured",
 			ErrInvalidInput,

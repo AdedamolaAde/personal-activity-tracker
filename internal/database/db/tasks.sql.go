@@ -84,7 +84,9 @@ WITH new_task AS (
         task.due_at - make_interval(mins => offsets.offset_minutes),
         task.due_at - make_interval(mins => offsets.offset_minutes),
         CASE
-            WHEN owner.email_reminders THEN 'email'
+            WHEN owner.email_reminders
+                AND $9::boolean
+                THEN 'email'
             ELSE 'in_app'
         END
     FROM new_task AS task
@@ -100,14 +102,15 @@ SELECT id, user_id, project_id, application_id, title, description, status, prio
 `
 
 type CreateTaskParams struct {
-	UserID        pgtype.UUID        `json:"user_id"`
-	ProjectID     pgtype.UUID        `json:"project_id"`
-	ApplicationID pgtype.UUID        `json:"application_id"`
-	Title         string             `json:"title"`
-	Description   *string            `json:"description"`
-	Status        *string            `json:"status"`
-	Priority      *string            `json:"priority"`
-	DueAt         pgtype.Timestamptz `json:"due_at"`
+	UserID               pgtype.UUID        `json:"user_id"`
+	ProjectID            pgtype.UUID        `json:"project_id"`
+	ApplicationID        pgtype.UUID        `json:"application_id"`
+	Title                string             `json:"title"`
+	Description          *string            `json:"description"`
+	Status               *string            `json:"status"`
+	Priority             *string            `json:"priority"`
+	DueAt                pgtype.Timestamptz `json:"due_at"`
+	EmailDeliveryEnabled bool               `json:"email_delivery_enabled"`
 }
 
 type CreateTaskRow struct {
@@ -138,6 +141,7 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (CreateT
 		arg.Status,
 		arg.Priority,
 		arg.DueAt,
+		arg.EmailDeliveryEnabled,
 	)
 	var i CreateTaskRow
 	err := row.Scan(
@@ -363,7 +367,9 @@ WITH updated AS (
                 AND updated.due_at - make_interval(mins => offsets.offset_minutes) > now()
                 AND reminders.remind_at = updated.due_at - make_interval(mins => offsets.offset_minutes)
                 AND reminders.channel = CASE
-                    WHEN owner.email_reminders THEN 'email'
+                    WHEN owner.email_reminders
+                        AND $13::boolean
+                        THEN 'email'
                     ELSE 'in_app'
                 END
           )
@@ -383,7 +389,9 @@ WITH updated AS (
         task.due_at - make_interval(mins => offsets.offset_minutes),
         task.due_at - make_interval(mins => offsets.offset_minutes),
         CASE
-            WHEN owner.email_reminders THEN 'email'
+            WHEN owner.email_reminders
+                AND $13::boolean
+                THEN 'email'
             ELSE 'in_app'
         END
     FROM updated AS task
@@ -400,18 +408,19 @@ SELECT id, user_id, project_id, application_id, title, description, status, prio
 `
 
 type UpdateTaskParams struct {
-	ProjectID     pgtype.UUID        `json:"project_id"`
-	ApplicationID pgtype.UUID        `json:"application_id"`
-	Title         string             `json:"title"`
-	Description   string             `json:"description"`
-	Status        string             `json:"status"`
-	Priority      string             `json:"priority"`
-	DueAt         pgtype.Timestamptz `json:"due_at"`
-	StartedAt     pgtype.Timestamptz `json:"started_at"`
-	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
-	ID            pgtype.UUID        `json:"id"`
-	UserID        pgtype.UUID        `json:"user_id"`
-	Version       int32              `json:"version"`
+	ProjectID            pgtype.UUID        `json:"project_id"`
+	ApplicationID        pgtype.UUID        `json:"application_id"`
+	Title                string             `json:"title"`
+	Description          string             `json:"description"`
+	Status               string             `json:"status"`
+	Priority             string             `json:"priority"`
+	DueAt                pgtype.Timestamptz `json:"due_at"`
+	StartedAt            pgtype.Timestamptz `json:"started_at"`
+	CompletedAt          pgtype.Timestamptz `json:"completed_at"`
+	ID                   pgtype.UUID        `json:"id"`
+	UserID               pgtype.UUID        `json:"user_id"`
+	Version              int32              `json:"version"`
+	EmailDeliveryEnabled bool               `json:"email_delivery_enabled"`
 }
 
 type UpdateTaskRow struct {
@@ -446,6 +455,7 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (UpdateT
 		arg.ID,
 		arg.UserID,
 		arg.Version,
+		arg.EmailDeliveryEnabled,
 	)
 	var i UpdateTaskRow
 	err := row.Scan(

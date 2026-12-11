@@ -175,7 +175,8 @@ func TestReminderGenerationIntegration(t *testing.T) {
 		}
 	}
 
-	// Accounts with email reminders enabled get email-channel defaults.
+	// Accounts with email reminders enabled get email-channel defaults only
+	// when email delivery is configured.
 	emailOwner := createDisposableUser(t, ctx, pool, queries, "reminder-email")
 	if _, err := pool.Exec(
 		ctx,
@@ -187,9 +188,10 @@ func TestReminderGenerationIntegration(t *testing.T) {
 
 	emailDeadline := time.Now().Add(8 * 24 * time.Hour).UTC().Truncate(time.Second)
 	emailApplication, err := queries.CreateApplication(ctx, generateddb.CreateApplicationParams{
-		UserID:     emailOwner.ID,
-		RoleTitle:  "Email Reminder Role",
-		DeadlineAt: timestamp(emailDeadline),
+		UserID:               emailOwner.ID,
+		RoleTitle:            "Email Reminder Role",
+		DeadlineAt:           timestamp(emailDeadline),
+		EmailDeliveryEnabled: true,
 	})
 	if err != nil {
 		t.Fatalf("create email application: %v", err)
@@ -202,6 +204,40 @@ func TestReminderGenerationIntegration(t *testing.T) {
 	for _, reminder := range emailReminders {
 		if reminder.Channel != "email" {
 			t.Fatalf("expected email channel, got %q", reminder.Channel)
+		}
+	}
+
+	disabledOwner := createDisposableUser(t, ctx, pool, queries, "reminder-email-disabled")
+	if _, err := pool.Exec(
+		ctx,
+		`UPDATE users SET email_reminders = true WHERE id = $1`,
+		disabledOwner.ID,
+	); err != nil {
+		t.Fatalf("enable email reminders for disabled owner: %v", err)
+	}
+
+	disabledApplication, err := queries.CreateApplication(ctx, generateddb.CreateApplicationParams{
+		UserID:     disabledOwner.ID,
+		RoleTitle:  "Disabled Email Reminder Role",
+		DeadlineAt: timestamp(time.Now().Add(8 * 24 * time.Hour).UTC().Truncate(time.Second)),
+	})
+	if err != nil {
+		t.Fatalf("create disabled email application: %v", err)
+	}
+
+	disabledReminders := remindersForApplication(
+		t,
+		ctx,
+		queries,
+		disabledOwner.ID,
+		disabledApplication.ID,
+	)
+	if len(disabledReminders) == 0 {
+		t.Fatal("expected in-app reminders to be generated")
+	}
+	for _, reminder := range disabledReminders {
+		if reminder.Channel != "in_app" {
+			t.Fatalf("expected in_app channel while delivery is disabled, got %q", reminder.Channel)
 		}
 	}
 }
@@ -622,9 +658,10 @@ func TestUpdateUserProfileDrivesGeneratedRemindersIntegration(t *testing.T) {
 
 	deadline := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
 	application, err := queries.CreateApplication(ctx, generateddb.CreateApplicationParams{
-		UserID:     owner.ID,
-		RoleTitle:  "Settings Aware Engineer",
-		DeadlineAt: timestamp(deadline),
+		UserID:               owner.ID,
+		RoleTitle:            "Settings Aware Engineer",
+		DeadlineAt:           timestamp(deadline),
+		EmailDeliveryEnabled: true,
 	})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
