@@ -108,6 +108,9 @@ func TestListRemindersHandlerSuccess(t *testing.T) {
 				},
 			}, nil
 		},
+		countFn: func(context.Context, generateddb.CountRemindersParams) (int64, error) {
+			return 4, nil
+		},
 	}
 
 	handler := newTestReminderHandler(repo)
@@ -125,10 +128,11 @@ func TestListRemindersHandlerSuccess(t *testing.T) {
 		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
 	}
 
-	response := decodeHandlerResponse[[]reminderResponse](t, recorder)
-	if len(response) != 1 || response[0].Status != "sent" {
-		t.Fatalf("unexpected reminder list: %+v", response)
+	envelope := decodeHandlerEnvelope[[]reminderResponse](t, recorder)
+	if len(envelope.Data) != 1 || envelope.Data[0].Status != "sent" {
+		t.Fatalf("unexpected reminder list: %+v", envelope.Data)
 	}
+	assertListMeta(t, envelope.Meta.Page, envelope.Meta.PageSize, envelope.Meta.Total, 1, 10, 4)
 }
 
 func TestListRemindersHandlerInvalidUnread(t *testing.T) {

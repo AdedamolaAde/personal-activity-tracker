@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/requestmeta"
 )
 
@@ -139,7 +140,38 @@ func TestRecovererReturnsJSONAndKeepsServing(t *testing.T) {
 	if contentType := response.Header().Get("Content-Type"); contentType != "application/json" {
 		t.Fatalf("expected JSON content type, got %q", contentType)
 	}
-	if body := strings.TrimSpace(response.Body.String()); body != `{"error":"internal server error"}` {
+	body := strings.TrimSpace(response.Body.String())
+	if !strings.Contains(body, `"code":"INTERNAL_ERROR"`) ||
+		!strings.Contains(body, `"message":"internal server error"`) ||
+		!strings.Contains(body, `"request_id":"`) {
 		t.Fatalf("unexpected body %q", body)
+	}
+}
+
+func TestRequestIDMatchesResponseEnvelope(t *testing.T) {
+	handler := RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiresponse.Write(w, r, http.StatusOK, map[string]string{"ok": "true"})
+	}))
+
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set(requestIDHeader, "client-request-id")
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if header := response.Header().Get(requestIDHeader); header != "client-request-id" {
+		t.Fatalf("unexpected request id header: %q", header)
+	}
+
+	var body struct {
+		Meta struct {
+			RequestID string `json:"request_id"`
+		} `json:"meta"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.Meta.RequestID != "client-request-id" {
+		t.Fatalf("body request id %q does not match header", body.Meta.RequestID)
 	}
 }

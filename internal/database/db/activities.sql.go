@@ -11,6 +11,61 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countActivities = `-- name: CountActivities :one
+SELECT count(*)
+FROM activities
+WHERE user_id = $1
+  AND (
+      $2::text IS NULL
+      OR activity_type = $2::text
+  )
+  AND (
+      $3::text IS NULL
+      OR source = $3::text
+  )
+  AND (
+      $4::uuid IS NULL
+      OR application_id = $4::uuid
+  )
+  AND (
+      $5::uuid IS NULL
+      OR task_id = $5::uuid
+  )
+  AND (
+      $6::timestamptz IS NULL
+      OR occurred_at >= $6::timestamptz
+  )
+  AND (
+      $7::timestamptz IS NULL
+      OR occurred_at <= $7::timestamptz
+  )
+`
+
+type CountActivitiesParams struct {
+	UserID        pgtype.UUID        `json:"user_id"`
+	ActivityType  *string            `json:"activity_type"`
+	Source        *string            `json:"source"`
+	ApplicationID pgtype.UUID        `json:"application_id"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	OccurredFrom  pgtype.Timestamptz `json:"occurred_from"`
+	OccurredTo    pgtype.Timestamptz `json:"occurred_to"`
+}
+
+func (q *Queries) CountActivities(ctx context.Context, arg CountActivitiesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActivities,
+		arg.UserID,
+		arg.ActivityType,
+		arg.Source,
+		arg.ApplicationID,
+		arg.TaskID,
+		arg.OccurredFrom,
+		arg.OccurredTo,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createActivity = `-- name: CreateActivity :one
 INSERT INTO activities (
     user_id,

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
@@ -36,6 +37,25 @@ func newRouter(
 	router.Use(observability.RequestLogger(logger))
 	router.Use(metrics.Middleware)
 	router.Use(observability.Recoverer(logger))
+
+	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		apiresponse.WriteError(
+			w,
+			r,
+			http.StatusNotFound,
+			apiresponse.CodeNotFound,
+			"route not found",
+		)
+	})
+	router.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		apiresponse.WriteError(
+			w,
+			r,
+			http.StatusMethodNotAllowed,
+			apiresponse.CodeMethodNotAllowed,
+			"method not allowed",
+		)
+	})
 
 	// Public authentication routes.
 	router.Route("/api/v1/auth", func(r chi.Router) {

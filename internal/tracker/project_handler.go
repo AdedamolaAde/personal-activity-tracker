@@ -154,13 +154,13 @@ func (h *ProjectHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		request.CompletedAt,
 	)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project date")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project date")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -176,35 +176,43 @@ func (h *ProjectHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		Tags:          request.Tags,
 	})
 	if err != nil {
-		respondServiceError(w, err, "create project")
+		respondServiceError(w, r, err, "create project")
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, projectDTO(result))
+	writeSuccess(w, r, http.StatusCreated, projectDTO(result))
 }
 
 func (h *ProjectHandler) ListProjects(w http.ResponseWriter, r *http.Request) {
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	limit, offset, err := parsePagination(r)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid pagination parameters")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid pagination parameters")
 		return
 	}
 
 	query := r.URL.Query()
-	results, err := h.projects.List(r.Context(), userID, ListProjectsInput{
+	input := ListProjectsInput{
 		Status:      projectQueryString(query.Get("status")),
 		SearchQuery: projectQueryString(query.Get("search")),
 		PageLimit:   limit,
 		PageOffset:  offset,
-	})
+	}
+
+	results, err := h.projects.List(r.Context(), userID, input)
 	if err != nil {
-		respondServiceError(w, err, "list projects")
+		respondServiceError(w, r, err, "list projects")
+		return
+	}
+
+	total, err := h.projects.Count(r.Context(), userID, input)
+	if err != nil {
+		respondServiceError(w, r, err, "list projects")
 		return
 	}
 
@@ -213,35 +221,36 @@ func (h *ProjectHandler) ListProjects(w http.ResponseWriter, r *http.Request) {
 		response = append(response, projectDTO(item))
 	}
 
-	writeJSON(w, http.StatusOK, response)
+	page, pageSize := pageMetadata(limit, offset)
+	writeSuccessList(w, r, http.StatusOK, response, page, pageSize, total)
 }
 
 func (h *ProjectHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "projectID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	result, err := h.projects.Get(r.Context(), id, userID)
 	if err != nil {
-		respondServiceError(w, err, "get project")
+		respondServiceError(w, r, err, "get project")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, projectDTO(result))
+	writeSuccess(w, r, http.StatusOK, projectDTO(result))
 }
 
 func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "projectID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project ID")
 		return
 	}
 
@@ -256,13 +265,13 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		request.CompletedAt,
 	)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project date")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project date")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -279,28 +288,28 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		Version:       request.Version,
 	})
 	if err != nil {
-		respondServiceError(w, err, "update project")
+		respondServiceError(w, r, err, "update project")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, projectDTO(result))
+	writeSuccess(w, r, http.StatusOK, projectDTO(result))
 }
 
 func (h *ProjectHandler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "projectID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	if err := h.projects.Archive(r.Context(), id, userID); err != nil {
-		respondServiceError(w, err, "archive project")
+		respondServiceError(w, r, err, "archive project")
 		return
 	}
 

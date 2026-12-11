@@ -298,6 +298,13 @@ func (r *integrationApplicationRepository) ListApplications(
 	return []generateddb.Application{}, nil
 }
 
+func (r *integrationApplicationRepository) CountApplications(
+	_ context.Context,
+	arg generateddb.CountApplicationsParams,
+) (int64, error) {
+	return 0, nil
+}
+
 func (r *integrationApplicationRepository) UpdateApplication(
 	_ context.Context,
 	arg generateddb.UpdateApplicationParams,
@@ -384,6 +391,13 @@ func (r *integrationTaskRepository) ListTasks(
 	return []generateddb.Task{}, nil
 }
 
+func (r *integrationTaskRepository) CountTasks(
+	_ context.Context,
+	arg generateddb.CountTasksParams,
+) (int64, error) {
+	return 0, nil
+}
+
 func (r *integrationTaskRepository) UpdateTask(
 	_ context.Context,
 	arg generateddb.UpdateTaskParams,
@@ -458,6 +472,13 @@ func (r *integrationReminderRepository) ListReminders(
 	r.listCalled = true
 	r.listUserID = arg.UserID
 	return []generateddb.Reminder{}, nil
+}
+
+func (r *integrationReminderRepository) CountReminders(
+	_ context.Context,
+	arg generateddb.CountRemindersParams,
+) (int64, error) {
+	return 0, nil
 }
 
 func (r *integrationReminderRepository) AcknowledgeReminder(
@@ -602,6 +623,13 @@ func (r *integrationProjectRepository) ListProjects(
 	return []generateddb.Project{}, nil
 }
 
+func (r *integrationProjectRepository) CountProjects(
+	_ context.Context,
+	arg generateddb.CountProjectsParams,
+) (int64, error) {
+	return 0, nil
+}
+
 func (r *integrationProjectRepository) UpdateProject(
 	_ context.Context,
 	arg generateddb.UpdateProjectParams,
@@ -638,6 +666,13 @@ func (r *integrationActivityRepository) CreateActivity(
 ) (generateddb.Activity, error) {
 	r.createCalled = true
 	return generateddb.Activity{}, nil
+}
+
+func (r *integrationActivityRepository) CountActivities(
+	_ context.Context,
+	arg generateddb.CountActivitiesParams,
+) (int64, error) {
+	return 0, nil
 }
 
 func (r *integrationActivityRepository) GetActivityByID(

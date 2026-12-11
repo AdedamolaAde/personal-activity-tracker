@@ -71,6 +71,48 @@ LIMIT LEAST(GREATEST(sqlc.arg(page_limit)::int, 1), 100)
 OFFSET GREATEST(sqlc.arg(page_offset)::int, 0);
 
 
+-- name: CountReminders :one
+SELECT count(*)
+FROM reminders
+WHERE user_id = sqlc.arg(user_id)
+  AND (
+      sqlc.narg(status)::text IS NULL
+      OR status = sqlc.narg(status)::text
+  )
+  AND (
+      sqlc.narg(channel)::text IS NULL
+      OR channel = sqlc.narg(channel)::text
+  )
+  AND (
+      sqlc.narg(application_id)::uuid IS NULL
+      OR application_id = sqlc.narg(application_id)::uuid
+  )
+  AND (
+      sqlc.narg(task_id)::uuid IS NULL
+      OR task_id = sqlc.narg(task_id)::uuid
+  )
+  AND (
+      sqlc.narg(unread)::boolean IS NULL
+      OR (
+          sqlc.narg(unread)::boolean = true
+          AND status = 'sent'
+          AND acknowledged_at IS NULL
+      )
+      OR (
+          sqlc.narg(unread)::boolean = false
+          AND (status <> 'sent' OR acknowledged_at IS NOT NULL)
+      )
+  )
+  AND (
+      sqlc.narg(remind_from)::timestamptz IS NULL
+      OR remind_at >= sqlc.narg(remind_from)::timestamptz
+  )
+  AND (
+      sqlc.narg(remind_to)::timestamptz IS NULL
+      OR remind_at <= sqlc.narg(remind_to)::timestamptz
+  );
+
+
 -- name: AcknowledgeReminder :one
 UPDATE reminders
 SET acknowledged_at = COALESCE(acknowledged_at, now())

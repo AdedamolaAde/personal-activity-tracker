@@ -25,18 +25,18 @@ func AuthMiddleware(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("session")
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "authentication required")
+			writeError(w, r, http.StatusUnauthorized, "authentication required")
 			return
 		}
 
 		session, err := sessionService.Validate(r.Context(), cookie.Value)
 		if err != nil {
 			if errors.Is(err, ErrInvalidSession) {
-				writeError(w, http.StatusUnauthorized, "invalid or expired session")
+				writeError(w, r, http.StatusUnauthorized, "invalid or expired session")
 				return
 			}
 
-			writeError(w, http.StatusInternalServerError, "internal server error")
+			writeError(w, r, http.StatusInternalServerError, "internal server error")
 			return
 		}
 
@@ -66,31 +66,31 @@ func AccessTokenMiddleware(
 		authHeader := r.Header.Get("Authorization")
 
 		if authHeader == "" {
-			writeError(w, http.StatusUnauthorized, "authentication required")
+			writeError(w, r, http.StatusUnauthorized, "authentication required")
 			return
 		}
 
 		const bearerPrefix = "Bearer "
 
 		if !strings.HasPrefix(authHeader, bearerPrefix) {
-			writeError(w, http.StatusUnauthorized, "invalid authorization format")
+			writeError(w, r, http.StatusUnauthorized, "invalid authorization format")
 			return
 		}
 
 		token := strings.TrimSpace(strings.TrimPrefix(authHeader, bearerPrefix))
 
 		if token == "" {
-			writeError(w, http.StatusUnauthorized, "authentication required")
+			writeError(w, r, http.StatusUnauthorized, "authentication required")
 			return
 		}
 
 		accessToken, err := accessTokenService.Validate(r.Context(), token)
 		if err != nil {
 			if errors.Is(err, ErrInvalidAccessToken) {
-				writeError(w, http.StatusUnauthorized, "invalid or expired access token")
+				writeError(w, r, http.StatusUnauthorized, "invalid or expired access token")
 				return
 			}
-			writeError(w, http.StatusInternalServerError, "internal server error")
+			writeError(w, r, http.StatusInternalServerError, "internal server error")
 			return
 		}
 
@@ -138,7 +138,7 @@ func RequireScope(requiredScope string, next http.Handler) http.Handler {
 		// PAT requests must have the required scope.
 		scopes, ok := ScopesFromContext(r.Context())
 		if !ok {
-			writeError(w, http.StatusForbidden, "insufficient permissions")
+			writeError(w, r, http.StatusForbidden, "insufficient permissions")
 			return
 		}
 
@@ -149,7 +149,7 @@ func RequireScope(requiredScope string, next http.Handler) http.Handler {
 			}
 		}
 
-		writeError(w, http.StatusForbidden, "insufficient permissions")
+		writeError(w, r, http.StatusForbidden, "insufficient permissions")
 	})
 }
 

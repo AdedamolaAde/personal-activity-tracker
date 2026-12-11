@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -20,22 +21,22 @@ type updateProfileRequest struct {
 func (h *Handler) GetProfile(w http.ResponseWriter, r *http.Request) {
 	userID, ok := profileUserID(r)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	profile, err := h.service.GetProfile(r.Context(), userID)
 	if err != nil {
 		if IsProfileNotFound(err) {
-			writeError(w, http.StatusNotFound, "profile not found")
+			writeError(w, r, http.StatusNotFound, "profile not found")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "could not load profile")
+		writeError(w, r, http.StatusInternalServerError, "could not load profile")
 		return
 	}
 
-	writeProfile(w, http.StatusOK, profile)
+	writeProfile(w, r, http.StatusOK, profile)
 }
 
 // UpdateProfile applies a partial update to the authenticated user's settings.
@@ -47,18 +48,18 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 
 	var request updateProfileRequest
 	if err := decoder.Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeError(w, r, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		writeError(w, r, http.StatusBadRequest, "request must contain one JSON object")
 		return
 	}
 
 	userID, ok := profileUserID(r)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -75,19 +76,19 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidInput):
-			writeError(w, http.StatusBadRequest, "invalid profile details")
+			writeValidationError(w, r, "invalid profile details")
 
 		case IsProfileNotFound(err):
-			writeError(w, http.StatusNotFound, "profile not found")
+			writeError(w, r, http.StatusNotFound, "profile not found")
 
 		default:
-			writeError(w, http.StatusInternalServerError, "could not update profile")
+			writeError(w, r, http.StatusInternalServerError, "could not update profile")
 		}
 
 		return
 	}
 
-	writeProfile(w, http.StatusOK, profile)
+	writeProfile(w, r, http.StatusOK, profile)
 }
 
 func profileUserID(r *http.Request) (pgtype.UUID, bool) {
@@ -104,8 +105,11 @@ func profileUserID(r *http.Request) (pgtype.UUID, bool) {
 	return userID, true
 }
 
-func writeProfile(w http.ResponseWriter, status int, profile UserProfile) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(profile)
+func writeProfile(
+	w http.ResponseWriter,
+	r *http.Request,
+	status int,
+	profile UserProfile,
+) {
+	apiresponse.Write(w, r, status, profile)
 }

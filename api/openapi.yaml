@@ -46,14 +46,84 @@ components:
         `Bearer <token>`. Scopes are checked per route.
 
   schemas:
+    Meta:
+      type: object
+      required:
+        - request_id
+      properties:
+        request_id:
+          type: string
+          description: Effective request id, also returned in the X-Request-ID header.
+          example: 8f0c2f3a9b1d4e5f
+
+    ListMeta:
+      allOf:
+        - $ref: "#/components/schemas/Meta"
+        - type: object
+          required:
+            - page
+            - page_size
+            - total
+          properties:
+            page:
+              type: integer
+              format: int32
+              minimum: 1
+              example: 1
+            page_size:
+              type: integer
+              format: int32
+              minimum: 1
+              maximum: 100
+              example: 20
+            total:
+              type: integer
+              format: int64
+              minimum: 0
+              example: 42
+
+    ErrorBody:
+      type: object
+      required:
+        - code
+        - message
+        - request_id
+      properties:
+        code:
+          type: string
+          enum:
+            - INVALID_REQUEST
+            - VALIDATION_FAILED
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - NOT_FOUND
+            - CONFLICT
+            - VERSION_CONFLICT
+            - RATE_LIMITED
+            - METHOD_NOT_ALLOWED
+            - INTERNAL_ERROR
+          example: VALIDATION_FAILED
+        message:
+          type: string
+          example: invalid request body
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+          description: Field-level validation details, present when applicable.
+          example:
+            body: must be a single valid JSON object
+        request_id:
+          type: string
+          example: 8f0c2f3a9b1d4e5f
+
     ErrorResponse:
       type: object
       required:
         - error
       properties:
         error:
-          type: string
-          example: invalid request body
+          $ref: "#/components/schemas/ErrorBody"
 
     HealthResponse:
       type: object
@@ -1127,6 +1197,185 @@ components:
           format: date-time
           nullable: true
 
+    UserProfileResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/UserProfile"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    CreatedAccessTokenResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/CreatedAccessToken"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    ProfileResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/Profile"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    ApplicationResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/Application"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    TaskResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/Task"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    ActivityResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/Activity"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    ProjectResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/Project"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    ReminderResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/Reminder"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    SessionListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Session"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+
+    AccessTokenListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccessToken"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+
+    ApplicationListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Application"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+
+    TaskListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+
+    ActivityListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Activity"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+
+    ProjectListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Project"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+
+    ReminderListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Reminder"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+
   parameters:
     LimitParam:
       name: limit
@@ -1263,7 +1512,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/UserProfile"
+                $ref: "#/components/schemas/UserProfileResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "409":
@@ -1291,7 +1540,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/UserProfile"
+                $ref: "#/components/schemas/UserProfileResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1321,13 +1570,11 @@ paths:
         - SessionCookie: []
       responses:
         "200":
-          description: Active sessions.
+          description: Active sessions. `meta` includes page, page_size, and total.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Session"
+                $ref: "#/components/schemas/SessionListResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "500":
@@ -1376,7 +1623,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CreatedAccessToken"
+                $ref: "#/components/schemas/CreatedAccessTokenResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1390,13 +1637,11 @@ paths:
         - SessionCookie: []
       responses:
         "200":
-          description: Access token metadata list.
+          description: Access token metadata list. `meta` includes page, page_size, and total.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/AccessToken"
+                $ref: "#/components/schemas/AccessTokenListResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "500":
@@ -1443,7 +1688,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Profile"
+                $ref: "#/components/schemas/ProfileResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1474,7 +1719,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Profile"
+                $ref: "#/components/schemas/ProfileResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1525,13 +1770,11 @@ paths:
         - $ref: "#/components/parameters/OffsetParam"
       responses:
         "200":
-          description: Matching non-archived applications.
+          description: Matching non-archived applications. `meta` includes page, page_size, and total.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Application"
+                $ref: "#/components/schemas/ApplicationListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1562,7 +1805,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Application"
+                $ref: "#/components/schemas/ApplicationResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1596,7 +1839,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Application"
+                $ref: "#/components/schemas/ApplicationResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1638,7 +1881,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Application"
+                $ref: "#/components/schemas/ApplicationResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1720,13 +1963,11 @@ paths:
         - $ref: "#/components/parameters/OffsetParam"
       responses:
         "200":
-          description: Matching non-archived tasks.
+          description: Matching non-archived tasks. `meta` includes page, page_size, and total.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Task"
+                $ref: "#/components/schemas/TaskListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1756,7 +1997,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Task"
+                $ref: "#/components/schemas/TaskResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1788,7 +2029,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Task"
+                $ref: "#/components/schemas/TaskResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1830,7 +2071,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Task"
+                $ref: "#/components/schemas/TaskResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1912,13 +2153,11 @@ paths:
         - $ref: "#/components/parameters/OffsetParam"
       responses:
         "200":
-          description: Matching activities.
+          description: Matching activities. `meta` includes page, page_size, and total.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Activity"
+                $ref: "#/components/schemas/ActivityListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1945,7 +2184,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Activity"
+                $ref: "#/components/schemas/ActivityResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1979,7 +2218,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Activity"
+                $ref: "#/components/schemas/ActivityResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2011,13 +2250,11 @@ paths:
         - $ref: "#/components/parameters/OffsetParam"
       responses:
         "200":
-          description: Matching non-archived projects.
+          description: Matching non-archived projects. `meta` includes page, page_size, and total.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Project"
+                $ref: "#/components/schemas/ProjectListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2047,7 +2284,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Project"
+                $ref: "#/components/schemas/ProjectResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2077,7 +2314,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Project"
+                $ref: "#/components/schemas/ProjectResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2116,7 +2353,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Project"
+                $ref: "#/components/schemas/ProjectResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2205,13 +2442,11 @@ paths:
         - $ref: "#/components/parameters/OffsetParam"
       responses:
         "200":
-          description: Matching reminders.
+          description: Matching reminders. `meta` includes page, page_size, and total.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Reminder"
+                $ref: "#/components/schemas/ReminderListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2236,7 +2471,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Reminder"
+                $ref: "#/components/schemas/ReminderResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2270,7 +2505,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Reminder"
+                $ref: "#/components/schemas/ReminderResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2335,7 +2570,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Reminder"
+                $ref: "#/components/schemas/ReminderResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2378,7 +2613,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Reminder"
+                $ref: "#/components/schemas/ReminderResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

@@ -64,7 +64,7 @@ func reminderDTO(value generateddb.Reminder) reminderResponse {
 func (h *ReminderHandler) ScheduleForApplication(w http.ResponseWriter, r *http.Request) {
 	applicationID, err := parseUUID(chi.URLParam(r, "applicationID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application ID")
 		return
 	}
 
@@ -74,7 +74,7 @@ func (h *ReminderHandler) ScheduleForApplication(w http.ResponseWriter, r *http.
 func (h *ReminderHandler) ScheduleForTask(w http.ResponseWriter, r *http.Request) {
 	taskID, err := parseUUID(chi.URLParam(r, "taskID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid task ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid task ID")
 		return
 	}
 
@@ -93,13 +93,13 @@ func (h *ReminderHandler) schedule(
 	}
 
 	if request.RemindAt == nil {
-		writeAPIError(w, http.StatusBadRequest, "remind_at is required")
+		writeAPIError(w, r, http.StatusBadRequest, "remind_at is required")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -119,17 +119,17 @@ func (h *ReminderHandler) schedule(
 		Channel:       request.Channel,
 	})
 	if err != nil {
-		respondServiceError(w, err, "schedule reminder")
+		respondServiceError(w, r, err, "schedule reminder")
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, reminderDTO(result))
+	writeSuccess(w, r, http.StatusCreated, reminderDTO(result))
 }
 
 func (h *ReminderHandler) ListReminders(w http.ResponseWriter, r *http.Request) {
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -137,31 +137,31 @@ func (h *ReminderHandler) ListReminders(w http.ResponseWriter, r *http.Request) 
 
 	applicationID, err := parseOptionalUUID(query.Get("application_id"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application_id")
 		return
 	}
 
 	taskID, err := parseOptionalUUID(query.Get("task_id"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid task_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid task_id")
 		return
 	}
 
 	limit, offset, err := parsePagination(r)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid pagination parameters")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid pagination parameters")
 		return
 	}
 
 	remindFrom, err := parseTime(query.Get("remind_from"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid remind_from")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid remind_from")
 		return
 	}
 
 	remindTo, err := parseTime(query.Get("remind_to"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid remind_to")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid remind_to")
 		return
 	}
 
@@ -169,13 +169,13 @@ func (h *ReminderHandler) ListReminders(w http.ResponseWriter, r *http.Request) 
 	if value := query.Get("unread"); value != "" {
 		parsed, parseErr := strconv.ParseBool(value)
 		if parseErr != nil {
-			writeAPIError(w, http.StatusBadRequest, "invalid unread")
+			writeAPIError(w, r, http.StatusBadRequest, "invalid unread")
 			return
 		}
 		unread = &parsed
 	}
 
-	results, err := h.reminders.List(r.Context(), userID, ListRemindersInput{
+	input := ListRemindersInput{
 		Status:        stringPointer(query.Get("status")),
 		Channel:       stringPointer(query.Get("channel")),
 		ApplicationID: applicationID,
@@ -185,9 +185,17 @@ func (h *ReminderHandler) ListReminders(w http.ResponseWriter, r *http.Request) 
 		RemindTo:      remindTo,
 		PageOffset:    offset,
 		PageLimit:     limit,
-	})
+	}
+
+	results, err := h.reminders.List(r.Context(), userID, input)
 	if err != nil {
-		respondServiceError(w, err, "list reminders")
+		respondServiceError(w, r, err, "list reminders")
+		return
+	}
+
+	total, err := h.reminders.Count(r.Context(), userID, input)
+	if err != nil {
+		respondServiceError(w, r, err, "list reminders")
 		return
 	}
 
@@ -196,35 +204,36 @@ func (h *ReminderHandler) ListReminders(w http.ResponseWriter, r *http.Request) 
 		response = append(response, reminderDTO(item))
 	}
 
-	writeJSON(w, http.StatusOK, response)
+	page, pageSize := pageMetadata(limit, offset)
+	writeSuccessList(w, r, http.StatusOK, response, page, pageSize, total)
 }
 
 func (h *ReminderHandler) GetReminder(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "reminderID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid reminder ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid reminder ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	result, err := h.reminders.Get(r.Context(), id, userID)
 	if err != nil {
-		respondServiceError(w, err, "get reminder")
+		respondServiceError(w, r, err, "get reminder")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, reminderDTO(result))
+	writeSuccess(w, r, http.StatusOK, reminderDTO(result))
 }
 
 func (h *ReminderHandler) AcknowledgeReminder(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "reminderID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid reminder ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid reminder ID")
 		return
 	}
 
@@ -233,40 +242,40 @@ func (h *ReminderHandler) AcknowledgeReminder(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if !request.Acknowledged {
-		writeAPIError(w, http.StatusBadRequest, "acknowledged must be true")
+		writeAPIError(w, r, http.StatusBadRequest, "acknowledged must be true")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	result, err := h.reminders.Acknowledge(r.Context(), id, userID)
 	if err != nil {
-		respondServiceError(w, err, "acknowledge reminder")
+		respondServiceError(w, r, err, "acknowledge reminder")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, reminderDTO(result))
+	writeSuccess(w, r, http.StatusOK, reminderDTO(result))
 }
 
 func (h *ReminderHandler) CancelReminder(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "reminderID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid reminder ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid reminder ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	if _, err := h.reminders.Cancel(r.Context(), id, userID); err != nil {
-		respondServiceError(w, err, "cancel reminder")
+		respondServiceError(w, r, err, "cancel reminder")
 		return
 	}
 

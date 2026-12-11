@@ -1,16 +1,33 @@
 package tracker
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// ValidationError identifies the input field that failed validation. It wraps
+// ErrInvalidInput so callers can keep using errors.Is.
+type ValidationError struct {
+	Field   string
+	Message string
+}
+
+func (e *ValidationError) Error() string {
+	return e.Message
+}
+
+func (e *ValidationError) Unwrap() error {
+	return ErrInvalidInput
+}
+
 func validateRequiredText(field, value string) error {
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("%w: %s is required", ErrInvalidInput, field)
+		return &ValidationError{
+			Field:   field,
+			Message: field + " is required",
+		}
 	}
 
 	return nil
@@ -33,12 +50,18 @@ func validateEnum(field, value string, allowed ...string) error {
 		}
 	}
 
-	return fmt.Errorf("%w: invalid %s", ErrInvalidInput, field)
+	return &ValidationError{
+		Field:   field,
+		Message: "invalid " + field,
+	}
 }
 
 func validatePagination(limit, offset int32) error {
 	if limit < 0 || offset < 0 {
-		return fmt.Errorf("%w: pagination values cannot be negative", ErrInvalidInput)
+		return &ValidationError{
+			Field:   "pagination",
+			Message: "pagination values cannot be negative",
+		}
 	}
 
 	return nil

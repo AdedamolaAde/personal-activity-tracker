@@ -30,6 +30,36 @@ VALUES (
 RETURNING *;
 
 
+-- name: CountActivities :one
+SELECT count(*)
+FROM activities
+WHERE user_id = sqlc.arg(user_id)
+  AND (
+      sqlc.narg(activity_type)::text IS NULL
+      OR activity_type = sqlc.narg(activity_type)::text
+  )
+  AND (
+      sqlc.narg(source)::text IS NULL
+      OR source = sqlc.narg(source)::text
+  )
+  AND (
+      sqlc.narg(application_id)::uuid IS NULL
+      OR application_id = sqlc.narg(application_id)::uuid
+  )
+  AND (
+      sqlc.narg(task_id)::uuid IS NULL
+      OR task_id = sqlc.narg(task_id)::uuid
+  )
+  AND (
+      sqlc.narg(occurred_from)::timestamptz IS NULL
+      OR occurred_at >= sqlc.narg(occurred_from)::timestamptz
+  )
+  AND (
+      sqlc.narg(occurred_to)::timestamptz IS NULL
+      OR occurred_at <= sqlc.narg(occurred_to)::timestamptz
+  );
+
+
 -- name: GetActivityByID :one
 SELECT *
 FROM activities

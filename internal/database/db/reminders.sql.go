@@ -136,6 +136,75 @@ func (q *Queries) ClaimDueReminders(ctx context.Context, batchSize int32) ([]Rem
 	return items, nil
 }
 
+const countReminders = `-- name: CountReminders :one
+SELECT count(*)
+FROM reminders
+WHERE user_id = $1
+  AND (
+      $2::text IS NULL
+      OR status = $2::text
+  )
+  AND (
+      $3::text IS NULL
+      OR channel = $3::text
+  )
+  AND (
+      $4::uuid IS NULL
+      OR application_id = $4::uuid
+  )
+  AND (
+      $5::uuid IS NULL
+      OR task_id = $5::uuid
+  )
+  AND (
+      $6::boolean IS NULL
+      OR (
+          $6::boolean = true
+          AND status = 'sent'
+          AND acknowledged_at IS NULL
+      )
+      OR (
+          $6::boolean = false
+          AND (status <> 'sent' OR acknowledged_at IS NOT NULL)
+      )
+  )
+  AND (
+      $7::timestamptz IS NULL
+      OR remind_at >= $7::timestamptz
+  )
+  AND (
+      $8::timestamptz IS NULL
+      OR remind_at <= $8::timestamptz
+  )
+`
+
+type CountRemindersParams struct {
+	UserID        pgtype.UUID        `json:"user_id"`
+	Status        *string            `json:"status"`
+	Channel       *string            `json:"channel"`
+	ApplicationID pgtype.UUID        `json:"application_id"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	Unread        *bool              `json:"unread"`
+	RemindFrom    pgtype.Timestamptz `json:"remind_from"`
+	RemindTo      pgtype.Timestamptz `json:"remind_to"`
+}
+
+func (q *Queries) CountReminders(ctx context.Context, arg CountRemindersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countReminders,
+		arg.UserID,
+		arg.Status,
+		arg.Channel,
+		arg.ApplicationID,
+		arg.TaskID,
+		arg.Unread,
+		arg.RemindFrom,
+		arg.RemindTo,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createReminder = `-- name: CreateReminder :one
 INSERT INTO reminders (
     user_id,

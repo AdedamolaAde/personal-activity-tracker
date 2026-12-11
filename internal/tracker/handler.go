@@ -9,10 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+)
+
+const (
+	defaultPageSize int32 = 20
+	maxPageSize     int32 = 100
 )
 
 // Handler exposes the tracker HTTP API.
@@ -34,18 +40,57 @@ func NewHandler(
 	}
 }
 
-type apiError struct {
-	Error string `json:"error"`
+func writeSuccess(w http.ResponseWriter, r *http.Request, status int, value any) {
+	apiresponse.Write(w, r, status, value)
 }
 
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+func writeSuccessList(
+	w http.ResponseWriter,
+	r *http.Request,
+	status int,
+	value any,
+	page, pageSize int32,
+	total int64,
+) {
+	apiresponse.WriteList(w, r, status, value, page, pageSize, total)
 }
 
-func writeAPIError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, apiError{Error: message})
+func writeAPIError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	apiresponse.WriteError(
+		w,
+		r,
+		status,
+		apiresponse.CodeForStatus(status),
+		message,
+	)
+}
+
+func writeValidationError(
+	w http.ResponseWriter,
+	r *http.Request,
+	message string,
+	fields map[string]string,
+) {
+	apiresponse.WriteErrorFields(
+		w,
+		r,
+		http.StatusBadRequest,
+		apiresponse.ValidationCode(),
+		message,
+		fields,
+	)
+}
+
+func pageMetadata(limit, offset int32) (int32, int32) {
+	pageSize := limit
+	if pageSize <= 0 {
+		pageSize = defaultPageSize
+	}
+	if pageSize > maxPageSize {
+		pageSize = maxPageSize
+	}
+
+	return offset/pageSize + 1, pageSize
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) bool {
@@ -55,12 +100,26 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) bool {
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(destination); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid request body")
+		apiresponse.WriteErrorFields(
+			w,
+			r,
+			http.StatusBadRequest,
+			apiresponse.CodeInvalidRequest,
+			"invalid request body",
+			map[string]string{"body": "must be a single valid JSON object"},
+		)
 		return false
 	}
 
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeAPIError(w, http.StatusBadRequest, "request must contain one JSON object")
+		apiresponse.WriteErrorFields(
+			w,
+			r,
+			http.StatusBadRequest,
+			apiresponse.CodeInvalidRequest,
+			"request must contain one JSON object",
+			map[string]string{"body": "must contain exactly one JSON object"},
+		)
 		return false
 	}
 
@@ -144,22 +203,73 @@ func parsePagination(r *http.Request) (int32, int32, error) {
 	return int32(limit), int32(offset), nil
 }
 
-func respondServiceError(w http.ResponseWriter, err error, operation string) {
+func respondServiceError(
+	w http.ResponseWriter,
+	r *http.Request,
+	err error,
+	operation string,
+) {
 	switch {
 	case errors.Is(err, ErrInvalidInput):
-		writeAPIError(w, http.StatusBadRequest, err.Error())
+		var validationErr *ValidationError
+
+		var fields map[string]string
+		message := strings.TrimPrefix(
+			err.Error(),
+			ErrInvalidInput.Error()+": ",
+		)
+
+		if errors.As(err, &validationErr) {
+			fields = map[string]string{
+				validationErr.Field: validationErr.Message,
+			}
+			message = validationErr.Message
+		}
+
+		apiresponse.WriteErrorFields(
+			w,
+			r,
+			http.StatusBadRequest,
+			apiresponse.ValidationCode(),
+			message,
+			fields,
+		)
 
 	case errors.Is(err, ErrNotFound):
-		writeAPIError(w, http.StatusNotFound, "record not found")
+		apiresponse.WriteError(
+			w,
+			r,
+			http.StatusNotFound,
+			apiresponse.CodeNotFound,
+			"record not found",
+		)
 
 	case errors.Is(err, ErrVersionConflict):
-		writeAPIError(w, http.StatusConflict, "record was modified by another request")
+		apiresponse.WriteError(
+			w,
+			r,
+			http.StatusConflict,
+			apiresponse.CodeVersionConflict,
+			"record was modified by another request",
+		)
 
 	case errors.Is(err, ErrConflict):
-		writeAPIError(w, http.StatusConflict, "record already exists")
+		apiresponse.WriteError(
+			w,
+			r,
+			http.StatusConflict,
+			apiresponse.CodeConflict,
+			"record already exists",
+		)
 
 	default:
-		writeAPIError(w, http.StatusInternalServerError, operation+" failed")
+		apiresponse.WriteError(
+			w,
+			r,
+			http.StatusInternalServerError,
+			apiresponse.CodeInternalError,
+			operation+" failed",
+		)
 	}
 }
 
@@ -310,13 +420,13 @@ func (h *Handler) CreateApplication(w http.ResponseWriter, r *http.Request) {
 
 	companyID, err := parseOptionalUUID(request.CompanyID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid company_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid company_id")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -351,17 +461,17 @@ func (h *Handler) CreateApplication(w http.ResponseWriter, r *http.Request) {
 		Metadata:       request.Metadata,
 	})
 	if err != nil {
-		respondServiceError(w, err, "create application")
+		respondServiceError(w, r, err, "create application")
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, applicationDTO(result))
+	writeSuccess(w, r, http.StatusCreated, applicationDTO(result))
 }
 
 func (h *Handler) ListApplications(w http.ResponseWriter, r *http.Request) {
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -369,29 +479,29 @@ func (h *Handler) ListApplications(w http.ResponseWriter, r *http.Request) {
 
 	companyID, err := parseOptionalUUID(query.Get("company_id"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid company_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid company_id")
 		return
 	}
 
 	limit, offset, err := parsePagination(r)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid pagination parameters")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid pagination parameters")
 		return
 	}
 
 	deadlineFrom, err := parseTime(query.Get("deadline_from"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid deadline_from")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid deadline_from")
 		return
 	}
 
 	deadlineTo, err := parseTime(query.Get("deadline_to"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid deadline_to")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid deadline_to")
 		return
 	}
 
-	results, err := h.applications.List(r.Context(), userID, ListApplicationsInput{
+	input := ListApplicationsInput{
 		Status:       stringPointer(query.Get("status")),
 		Priority:     stringPointer(query.Get("priority")),
 		CompanyID:    companyID,
@@ -400,9 +510,17 @@ func (h *Handler) ListApplications(w http.ResponseWriter, r *http.Request) {
 		SearchQuery:  stringPointer(query.Get("search")),
 		PageLimit:    limit,
 		PageOffset:   offset,
-	})
+	}
+
+	results, err := h.applications.List(r.Context(), userID, input)
 	if err != nil {
-		respondServiceError(w, err, "list applications")
+		respondServiceError(w, r, err, "list applications")
+		return
+	}
+
+	total, err := h.applications.Count(r.Context(), userID, input)
+	if err != nil {
+		respondServiceError(w, r, err, "list applications")
 		return
 	}
 
@@ -411,7 +529,8 @@ func (h *Handler) ListApplications(w http.ResponseWriter, r *http.Request) {
 		response = append(response, applicationDTO(item))
 	}
 
-	writeJSON(w, http.StatusOK, response)
+	page, pageSize := pageMetadata(limit, offset)
+	writeSuccessList(w, r, http.StatusOK, response, page, pageSize, total)
 }
 
 func (h *Handler) GetApplication(w http.ResponseWriter, r *http.Request) {
@@ -421,29 +540,29 @@ func (h *Handler) GetApplication(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) getApplication(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "applicationID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	result, err := h.applications.Get(r.Context(), id, userID)
 	if err != nil {
-		respondServiceError(w, err, "get application")
+		respondServiceError(w, r, err, "get application")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, applicationDTO(result))
+	writeSuccess(w, r, http.StatusOK, applicationDTO(result))
 }
 
 func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "applicationID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application ID")
 		return
 	}
 
@@ -454,13 +573,13 @@ func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
 
 	companyID, err := parseOptionalUUID(request.CompanyID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid company_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid company_id")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -496,28 +615,28 @@ func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
 		Version:        request.Version,
 	})
 	if err != nil {
-		respondServiceError(w, err, "update application")
+		respondServiceError(w, r, err, "update application")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, applicationDTO(result))
+	writeSuccess(w, r, http.StatusOK, applicationDTO(result))
 }
 
 func (h *Handler) ArchiveApplication(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "applicationID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	if err := h.applications.Archive(r.Context(), id, userID); err != nil {
-		respondServiceError(w, err, "archive application")
+		respondServiceError(w, r, err, "archive application")
 		return
 	}
 
@@ -599,19 +718,19 @@ func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 
 	projectID, err := parseOptionalUUID(request.ProjectID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project_id")
 		return
 	}
 
 	applicationID, err := parseOptionalUUID(request.ApplicationID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application_id")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -630,17 +749,17 @@ func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		DueAt:         dueAt,
 	})
 	if err != nil {
-		respondServiceError(w, err, "create task")
+		respondServiceError(w, r, err, "create task")
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, taskDTO(result))
+	writeSuccess(w, r, http.StatusCreated, taskDTO(result))
 }
 
 func (h *Handler) ListTasks(w http.ResponseWriter, r *http.Request) {
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -648,35 +767,35 @@ func (h *Handler) ListTasks(w http.ResponseWriter, r *http.Request) {
 
 	projectID, err := parseOptionalUUID(query.Get("project_id"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project_id")
 		return
 	}
 
 	applicationID, err := parseOptionalUUID(query.Get("application_id"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application_id")
 		return
 	}
 
 	limit, offset, err := parsePagination(r)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid pagination parameters")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid pagination parameters")
 		return
 	}
 
 	dueFrom, err := parseTime(query.Get("due_from"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid due_from")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid due_from")
 		return
 	}
 
 	dueTo, err := parseTime(query.Get("due_to"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid due_to")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid due_to")
 		return
 	}
 
-	results, err := h.tasks.List(r.Context(), userID, ListTasksInput{
+	input := ListTasksInput{
 		Status:        stringPointer(query.Get("status")),
 		Priority:      stringPointer(query.Get("priority")),
 		ProjectID:     projectID,
@@ -685,9 +804,17 @@ func (h *Handler) ListTasks(w http.ResponseWriter, r *http.Request) {
 		DueTo:         dueTo,
 		PageLimit:     limit,
 		PageOffset:    offset,
-	})
+	}
+
+	results, err := h.tasks.List(r.Context(), userID, input)
 	if err != nil {
-		respondServiceError(w, err, "list tasks")
+		respondServiceError(w, r, err, "list tasks")
+		return
+	}
+
+	total, err := h.tasks.Count(r.Context(), userID, input)
+	if err != nil {
+		respondServiceError(w, r, err, "list tasks")
 		return
 	}
 
@@ -696,35 +823,36 @@ func (h *Handler) ListTasks(w http.ResponseWriter, r *http.Request) {
 		response = append(response, taskDTO(item))
 	}
 
-	writeJSON(w, http.StatusOK, response)
+	page, pageSize := pageMetadata(limit, offset)
+	writeSuccessList(w, r, http.StatusOK, response, page, pageSize, total)
 }
 
 func (h *Handler) GetTask(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "taskID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid task ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid task ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	result, err := h.tasks.Get(r.Context(), id, userID)
 	if err != nil {
-		respondServiceError(w, err, "get task")
+		respondServiceError(w, r, err, "get task")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, taskDTO(result))
+	writeSuccess(w, r, http.StatusOK, taskDTO(result))
 }
 
 func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "taskID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid task ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid task ID")
 		return
 	}
 
@@ -735,19 +863,19 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 
 	projectID, err := parseOptionalUUID(request.ProjectID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project_id")
 		return
 	}
 
 	applicationID, err := parseOptionalUUID(request.ApplicationID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application_id")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -775,28 +903,28 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		Version:       request.Version,
 	})
 	if err != nil {
-		respondServiceError(w, err, "update task")
+		respondServiceError(w, r, err, "update task")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, taskDTO(result))
+	writeSuccess(w, r, http.StatusOK, taskDTO(result))
 }
 
 func (h *Handler) ArchiveTask(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "taskID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid task ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid task ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	if err := h.tasks.Archive(r.Context(), id, userID); err != nil {
-		respondServiceError(w, err, "archive task")
+		respondServiceError(w, r, err, "archive task")
 		return
 	}
 
@@ -872,31 +1000,31 @@ func (h *Handler) CreateActivity(w http.ResponseWriter, r *http.Request) {
 
 	applicationID, err := parseOptionalUUID(request.ApplicationID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application_id")
 		return
 	}
 
 	companyID, err := parseOptionalUUID(request.CompanyID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid company_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid company_id")
 		return
 	}
 
 	projectID, err := parseOptionalUUID(request.ProjectID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid project_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project_id")
 		return
 	}
 
 	taskID, err := parseOptionalUUID(request.TaskID)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid task_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid task_id")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -919,17 +1047,17 @@ func (h *Handler) CreateActivity(w http.ResponseWriter, r *http.Request) {
 		Tags:            request.Tags,
 	})
 	if err != nil {
-		respondServiceError(w, err, "create activity")
+		respondServiceError(w, r, err, "create activity")
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, activityDTO(result))
+	writeSuccess(w, r, http.StatusCreated, activityDTO(result))
 }
 
 func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -937,35 +1065,35 @@ func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
 
 	applicationID, err := parseOptionalUUID(query.Get("application_id"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid application_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application_id")
 		return
 	}
 
 	taskID, err := parseOptionalUUID(query.Get("task_id"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid task_id")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid task_id")
 		return
 	}
 
 	limit, offset, err := parsePagination(r)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid pagination parameters")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid pagination parameters")
 		return
 	}
 
 	occurredFrom, err := parseTime(query.Get("occurred_from"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid occurred_from")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid occurred_from")
 		return
 	}
 
 	occurredTo, err := parseTime(query.Get("occurred_to"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid occurred_to")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid occurred_to")
 		return
 	}
 
-	results, err := h.activities.List(r.Context(), userID, ListActivitiesInput{
+	input := ListActivitiesInput{
 		ActivityType:  stringPointer(query.Get("activity_type")),
 		Source:        stringPointer(query.Get("source")),
 		ApplicationID: applicationID,
@@ -974,9 +1102,17 @@ func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
 		OccurredTo:    occurredTo,
 		PageLimit:     limit,
 		PageOffset:    offset,
-	})
+	}
+
+	results, err := h.activities.List(r.Context(), userID, input)
 	if err != nil {
-		respondServiceError(w, err, "list activities")
+		respondServiceError(w, r, err, "list activities")
+		return
+	}
+
+	total, err := h.activities.Count(r.Context(), userID, input)
+	if err != nil {
+		respondServiceError(w, r, err, "list activities")
 		return
 	}
 
@@ -985,29 +1121,30 @@ func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
 		response = append(response, activityDTO(item))
 	}
 
-	writeJSON(w, http.StatusOK, response)
+	page, pageSize := pageMetadata(limit, offset)
+	writeSuccessList(w, r, http.StatusOK, response, page, pageSize, total)
 }
 
 func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "activityID"))
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid activity ID")
+		writeAPIError(w, r, http.StatusBadRequest, "invalid activity ID")
 		return
 	}
 
 	userID, err := userIDFromRequest(r)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "authentication context missing")
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	result, err := h.activities.Get(r.Context(), id, userID)
 	if err != nil {
-		respondServiceError(w, err, "get activity")
+		respondServiceError(w, r, err, "get activity")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, activityDTO(result))
+	writeSuccess(w, r, http.StatusOK, activityDTO(result))
 }
 
 func stringPointer(value string) *string {

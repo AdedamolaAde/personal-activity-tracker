@@ -3,7 +3,6 @@ package auth
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -96,11 +95,7 @@ func TestRegisterHandlerSuccess(t *testing.T) {
 		t.Fatal("expected application/json content type")
 	}
 
-	var response RegisteredUser
-
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	response := decodeResponseData[RegisteredUser](t, recorder)
 
 	if response.Email != "test@example.com" {
 		t.Errorf("unexpected email: %s", response.Email)
@@ -320,11 +315,7 @@ func TestLoginHandlerSuccess(t *testing.T) {
 		t.Error("raw session token must not be stored in the database")
 	}
 
-	var response RegisteredUser
-
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	response := decodeResponseData[RegisteredUser](t, recorder)
 
 	if response.Email != "test@example.com" {
 		t.Errorf("unexpected email: %s", response.Email)
@@ -674,11 +665,7 @@ func TestListSessionsHandlerSuccess(t *testing.T) {
 		t.Fatal("expected sessions to be retrieved for the authenticated user")
 	}
 
-	var response []sessionResponse
-
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	response := decodeResponseData[[]sessionResponse](t, recorder)
 
 	if len(response) != 2 {
 		t.Fatalf("expected 2 sessions, got %d", len(response))
@@ -1020,11 +1007,7 @@ func TestCreateAccessTokenHandlerSuccess(t *testing.T) {
 		t.Fatal("expected application/json content type")
 	}
 
-	var response createdAccessTokenResponse
-
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	response := decodeResponseData[createdAccessTokenResponse](t, recorder)
 
 	if response.ID != tokenID.String() {
 		t.Errorf("unexpected token ID: %s", response.ID)
@@ -1267,10 +1250,7 @@ func TestListAccessTokensHandlerSuccess(t *testing.T) {
 		)
 	}
 
-	var response []accessTokenResponse
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatalf("failed to decode response: %v", err)
-	}
+	response := decodeResponseData[[]accessTokenResponse](t, recorder)
 
 	if len(response) != 1 {
 		t.Fatalf("expected 1 token, got %d", len(response))

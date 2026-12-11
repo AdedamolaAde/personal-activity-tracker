@@ -23,6 +23,7 @@ type ProjectRepository interface {
 	CreateProject(context.Context, generateddb.CreateProjectParams) (generateddb.Project, error)
 	GetProjectByID(context.Context, generateddb.GetProjectByIDParams) (generateddb.Project, error)
 	ListProjects(context.Context, generateddb.ListProjectsParams) ([]generateddb.Project, error)
+	CountProjects(context.Context, generateddb.CountProjectsParams) (int64, error)
 	UpdateProject(context.Context, generateddb.UpdateProjectParams) (generateddb.Project, error)
 	ArchiveProject(context.Context, generateddb.ArchiveProjectParams) (int64, error)
 }
@@ -155,6 +156,30 @@ func (s *ProjectService) List(
 	return result, nil
 }
 
+func (s *ProjectService) Count(
+	ctx context.Context,
+	userID pgtype.UUID,
+	input ListProjectsInput,
+) (int64, error) {
+	if err := validatePagination(input.PageLimit, input.PageOffset); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("status", input.Status, projectStatuses...); err != nil {
+		return 0, err
+	}
+
+	result, err := s.projects.CountProjects(ctx, generateddb.CountProjectsParams{
+		UserID:      userID,
+		Status:      optionalString(input.Status),
+		SearchQuery: optionalString(input.SearchQuery),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count projects: %w", err)
+	}
+
+	return result, nil
+}
+
 func (s *ProjectService) Update(
 	ctx context.Context,
 	id, userID pgtype.UUID,
@@ -170,7 +195,7 @@ func (s *ProjectService) Update(
 		return generateddb.Project{}, err
 	}
 	if input.Version < 1 {
-		return generateddb.Project{}, fmt.Errorf("%w: version must be positive", ErrInvalidInput)
+		return generateddb.Project{}, &ValidationError{Field: "version", Message: "version must be positive"}
 	}
 
 	if input.Tags == nil {

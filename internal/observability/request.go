@@ -6,13 +6,13 @@ package observability
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"strings"
 	"time"
 
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/requestmeta"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -107,11 +107,13 @@ func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 					"stack", string(debug.Stack()),
 				)
 
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{
-					"error": "internal server error",
-				})
+				apiresponse.WriteError(
+					w,
+					r,
+					http.StatusInternalServerError,
+					apiresponse.CodeInternalError,
+					"internal server error",
+				)
 			}()
 
 			next.ServeHTTP(w, r)

@@ -22,6 +22,39 @@ and automatically generated reminders. When it is `false`, automatically
 generated reminders use `in_app` even if a user has `email_reminders` enabled,
 and manual scheduling with `channel: email` returns a validation error.
 
+## API responses
+
+Success responses wrap the resource in `data` and include the effective request
+id in `meta`. The same id is returned in the `X-Request-ID` header.
+
+```json
+{ "data": { "id": "..." }, "meta": { "request_id": "..." } }
+```
+
+List responses add pagination metadata. `page` starts at 1 and `page_size` is
+capped at 100.
+
+```json
+{
+  "data": [],
+  "meta": { "request_id": "...", "page": 1, "page_size": 20, "total": 0 }
+}
+```
+
+Errors use one shape with a stable machine-readable `code`, a human-readable
+`message`, optional field-level `fields`, and the request id.
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "invalid request body",
+    "fields": { "body": "must be a single valid JSON object" },
+    "request_id": "..."
+  }
+}
+```
+
 ## Development
 
 ```sh

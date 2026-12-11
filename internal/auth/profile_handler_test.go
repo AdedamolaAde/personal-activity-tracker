@@ -2,7 +2,6 @@ package auth
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,10 +44,7 @@ func TestGetProfileHandlerSuccess(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", recorder.Code, recorder.Body.String())
 	}
 
-	var profile UserProfile
-	if err := json.Unmarshal(recorder.Body.Bytes(), &profile); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	profile := decodeResponseData[UserProfile](t, recorder)
 
 	if profile.ID != userID || profile.Email != "person@example.com" {
 		t.Fatalf("unexpected profile: %+v", profile)

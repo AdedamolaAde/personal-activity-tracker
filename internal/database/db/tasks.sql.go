@@ -47,6 +47,62 @@ func (q *Queries) ArchiveTask(ctx context.Context, arg ArchiveTaskParams) (int64
 	return column_1, err
 }
 
+const countTasks = `-- name: CountTasks :one
+SELECT count(*)
+FROM tasks
+WHERE user_id = $1
+  AND archived_at IS NULL
+  AND (
+      $2::text IS NULL
+      OR status = $2::text
+  )
+  AND (
+      $3::text IS NULL
+      OR priority = $3::text
+  )
+  AND (
+      $4::uuid IS NULL
+      OR project_id = $4::uuid
+  )
+  AND (
+      $5::uuid IS NULL
+      OR application_id = $5::uuid
+  )
+  AND (
+      $6::timestamptz IS NULL
+      OR due_at >= $6::timestamptz
+  )
+  AND (
+      $7::timestamptz IS NULL
+      OR due_at <= $7::timestamptz
+  )
+`
+
+type CountTasksParams struct {
+	UserID        pgtype.UUID        `json:"user_id"`
+	Status        *string            `json:"status"`
+	Priority      *string            `json:"priority"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
+	ApplicationID pgtype.UUID        `json:"application_id"`
+	DueFrom       pgtype.Timestamptz `json:"due_from"`
+	DueTo         pgtype.Timestamptz `json:"due_to"`
+}
+
+func (q *Queries) CountTasks(ctx context.Context, arg CountTasksParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTasks,
+		arg.UserID,
+		arg.Status,
+		arg.Priority,
+		arg.ProjectID,
+		arg.ApplicationID,
+		arg.DueFrom,
+		arg.DueTo,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createTask = `-- name: CreateTask :one
 WITH new_task AS (
     INSERT INTO tasks (

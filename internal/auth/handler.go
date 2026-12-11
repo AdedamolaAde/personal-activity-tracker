@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -41,10 +42,6 @@ type registerRequest struct {
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
-}
-
-type errorResponse struct {
-	Error string `json:"error"`
 }
 
 type sessionResponse struct {
@@ -88,12 +85,12 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	var request registerRequest
 	if err := decoder.Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeError(w, r, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		writeError(w, r, http.StatusBadRequest, "request must contain one JSON object")
 		return
 	}
 
@@ -106,22 +103,19 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidInput):
-			writeError(w, http.StatusBadRequest, "invalid registration details")
+			writeValidationError(w, r, "invalid registration details")
 
 		case errors.Is(err, ErrEmailAlreadyExists):
-			writeError(w, http.StatusConflict, "email already registered")
+			writeError(w, r, http.StatusConflict, "email already registered")
 
 		default:
-			writeError(w, http.StatusInternalServerError, "registration failed")
+			writeError(w, r, http.StatusInternalServerError, "registration failed")
 		}
 
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-
-	json.NewEncoder(w).Encode(result)
+	apiresponse.Write(w, r, http.StatusCreated, result)
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
@@ -132,12 +126,12 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	var request loginRequest
 	if err := decoder.Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeError(w, r, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		writeError(w, r, http.StatusBadRequest, "request must contain one JSON object")
 		return
 	}
 
@@ -149,13 +143,13 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidInput):
-			writeError(w, http.StatusBadRequest, "invalid login details")
+			writeValidationError(w, r, "invalid login details")
 
 		case errors.Is(err, ErrInvalidCredentials):
-			writeError(w, http.StatusUnauthorized, "invalid email or password")
+			writeError(w, r, http.StatusUnauthorized, "invalid email or password")
 
 		default:
-			writeError(w, http.StatusInternalServerError, "login failed")
+			writeError(w, r, http.StatusInternalServerError, "login failed")
 		}
 
 		return
@@ -163,7 +157,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	token, err := h.sessionService.Create(r.Context(), result.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "login failed")
+		writeError(w, r, http.StatusInternalServerError, "login failed")
 		return
 	}
 
@@ -178,21 +172,18 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(defaultSessionExpiry.Seconds()),
 	})
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-
-	json.NewEncoder(w).Encode(result)
+	apiresponse.Write(w, r, http.StatusOK, result)
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	sessionID, ok := SessionIDFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	if err := h.sessionService.Revoke(r.Context(), sessionID); err != nil {
-		writeError(w, http.StatusInternalServerError, "logout failed")
+		writeError(w, r, http.StatusInternalServerError, "logout failed")
 		return
 	}
 
@@ -201,13 +192,24 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func writeError(w http.ResponseWriter, status int, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
+func writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	apiresponse.WriteError(
+		w,
+		r,
+		status,
+		apiresponse.CodeForStatus(status),
+		message,
+	)
+}
 
-	json.NewEncoder(w).Encode(errorResponse{
-		Error: message,
-	})
+func writeValidationError(w http.ResponseWriter, r *http.Request, message string) {
+	apiresponse.WriteError(
+		w,
+		r,
+		http.StatusBadRequest,
+		apiresponse.ValidationCode(),
+		message,
+	)
 }
 
 func (h *Handler) clearSessionCookie(w http.ResponseWriter) {
@@ -228,25 +230,25 @@ func (h *Handler) RevokeSession(w http.ResponseWriter, r *http.Request) {
 
 	var targetSessionID pgtype.UUID
 	if err := targetSessionID.Scan(sessionIDString); err != nil || !targetSessionID.Valid {
-		writeError(w, http.StatusBadRequest, "invalid session ID")
+		writeError(w, r, http.StatusBadRequest, "invalid session ID")
 		return
 	}
 
 	userIDString, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	var userID pgtype.UUID
 	if err := userID.Scan(userIDString); err != nil {
-		writeError(w, http.StatusInternalServerError, "invalid authentication context")
+		writeError(w, r, http.StatusInternalServerError, "invalid authentication context")
 		return
 	}
 
 	currentSessionID, ok := SessionIDFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
@@ -259,10 +261,10 @@ func (h *Handler) RevokeSession(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrSessionNotFound):
-			writeError(w, http.StatusNotFound, "session not found")
+			writeError(w, r, http.StatusNotFound, "session not found")
 
 		default:
-			writeError(w, http.StatusInternalServerError, "session revocation failed")
+			writeError(w, r, http.StatusInternalServerError, "session revocation failed")
 		}
 
 		return
@@ -278,25 +280,25 @@ func (h *Handler) RevokeSession(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) {
 	userIDString, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	var userID pgtype.UUID
 	if err := userID.Scan(userIDString); err != nil {
-		writeError(w, http.StatusInternalServerError, "invalid authentication context")
+		writeError(w, r, http.StatusInternalServerError, "invalid authentication context")
 		return
 	}
 
 	currentSessionID, ok := SessionIDFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	sessions, err := h.sessionService.ListActiveSessions(r.Context(), userID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not retrieve sessions")
+		writeError(w, r, http.StatusInternalServerError, "could not retrieve sessions")
 		return
 	}
 
@@ -318,10 +320,7 @@ func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) {
 		response = append(response, item)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-
-	json.NewEncoder(w).Encode(response)
+	apiresponse.Write(w, r, http.StatusOK, response)
 }
 
 func (h *Handler) CreateAccessToken(w http.ResponseWriter, r *http.Request) {
@@ -333,25 +332,25 @@ func (h *Handler) CreateAccessToken(w http.ResponseWriter, r *http.Request) {
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeError(w, r, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
 	var extra interface{}
 	if err := decoder.Decode(&extra); err != io.EOF {
-		writeError(w, http.StatusBadRequest, "request must contain only one JSON object")
+		writeError(w, r, http.StatusBadRequest, "request must contain only one JSON object")
 		return
 	}
 
 	userIDString, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	var userID pgtype.UUID
 	if err := userID.Scan(userIDString); err != nil {
-		writeError(w, http.StatusInternalServerError, "invalid authentication context")
+		writeError(w, r, http.StatusInternalServerError, "invalid authentication context")
 		return
 	}
 
@@ -365,13 +364,13 @@ func (h *Handler) CreateAccessToken(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidAccessTokenName):
-			writeError(w, http.StatusBadRequest, "access token name is required")
+			writeError(w, r, http.StatusBadRequest, "access token name is required")
 
 		case errors.Is(err, ErrInvalidAccessTokenScope):
-			writeError(w, http.StatusBadRequest, "invalid access token scope")
+			writeError(w, r, http.StatusBadRequest, "invalid access token scope")
 
 		default:
-			writeError(w, http.StatusInternalServerError, "could not create access token")
+			writeError(w, r, http.StatusInternalServerError, "could not create access token")
 		}
 		return
 	}
@@ -391,27 +390,25 @@ func (h *Handler) CreateAccessToken(w http.ResponseWriter, r *http.Request) {
 		Token:     created.Token,
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(response)
+	apiresponse.Write(w, r, http.StatusCreated, response)
 }
 
 func (h *Handler) ListAccessTokens(w http.ResponseWriter, r *http.Request) {
 	userIDString, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	var userID pgtype.UUID
 	if err := userID.Scan(userIDString); err != nil {
-		writeError(w, http.StatusInternalServerError, "invalid authentication context")
+		writeError(w, r, http.StatusInternalServerError, "invalid authentication context")
 		return
 	}
 
 	tokens, err := h.accessTokenService.List(r.Context(), userID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not retrieve access tokens")
+		writeError(w, r, http.StatusInternalServerError, "could not retrieve access tokens")
 		return
 	}
 
@@ -443,21 +440,19 @@ func (h *Handler) ListAccessTokens(w http.ResponseWriter, r *http.Request) {
 		response = append(response, item)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(response)
+	apiresponse.Write(w, r, http.StatusOK, response)
 }
 
 func (h *Handler) RevokeAccessToken(w http.ResponseWriter, r *http.Request) {
 	userIDString, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "authentication context missing")
+		writeError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
 	}
 
 	var userID pgtype.UUID
 	if err := userID.Scan(userIDString); err != nil {
-		writeError(w, http.StatusInternalServerError, "invalid authentication context")
+		writeError(w, r, http.StatusInternalServerError, "invalid authentication context")
 		return
 	}
 
@@ -465,18 +460,18 @@ func (h *Handler) RevokeAccessToken(w http.ResponseWriter, r *http.Request) {
 
 	var tokenID pgtype.UUID
 	if err := tokenID.Scan(tokenIDString); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid access token ID")
+		writeError(w, r, http.StatusBadRequest, "invalid access token ID")
 		return
 	}
 
 	err := h.accessTokenService.Revoke(r.Context(), tokenID, userID)
 	if err != nil {
 		if errors.Is(err, ErrAccessTokenNotFound) {
-			writeError(w, http.StatusNotFound, "access token not found")
+			writeError(w, r, http.StatusNotFound, "access token not found")
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "could not revoke access token")
+		writeError(w, r, http.StatusInternalServerError, "could not revoke access token")
 		return
 	}
 

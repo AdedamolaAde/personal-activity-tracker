@@ -25,6 +25,7 @@ type ApplicationRepository interface {
 	CreateApplication(context.Context, generateddb.CreateApplicationParams) (generateddb.Application, error)
 	GetApplicationByID(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error)
 	ListApplications(context.Context, generateddb.ListApplicationsParams) ([]generateddb.Application, error)
+	CountApplications(context.Context, generateddb.CountApplicationsParams) (int64, error)
 	UpdateApplication(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error)
 	ArchiveApplication(context.Context, generateddb.ArchiveApplicationParams) (int64, error)
 }
@@ -199,6 +200,37 @@ func (s *ApplicationService) List(
 	return result, nil
 }
 
+func (s *ApplicationService) Count(
+	ctx context.Context,
+	userID pgtype.UUID,
+	input ListApplicationsInput,
+) (int64, error) {
+	if err := validatePagination(input.PageLimit, input.PageOffset); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("status", input.Status, applicationStatuses...); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("priority", input.Priority, priorities...); err != nil {
+		return 0, err
+	}
+
+	result, err := s.applications.CountApplications(ctx, generateddb.CountApplicationsParams{
+		UserID:       userID,
+		Status:       optionalString(input.Status),
+		Priority:     optionalString(input.Priority),
+		CompanyID:    optionalUUID(input.CompanyID),
+		DeadlineFrom: input.DeadlineFrom,
+		DeadlineTo:   input.DeadlineTo,
+		SearchQuery:  optionalString(input.SearchQuery),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count applications: %w", err)
+	}
+
+	return result, nil
+}
+
 func (s *ApplicationService) Update(
 	ctx context.Context,
 	id, userID pgtype.UUID,
@@ -221,7 +253,7 @@ func (s *ApplicationService) Update(
 		return generateddb.Application{}, err
 	}
 	if input.Version < 1 {
-		return generateddb.Application{}, fmt.Errorf("%w: version must be positive", ErrInvalidInput)
+		return generateddb.Application{}, &ValidationError{Field: "version", Message: "version must be positive"}
 	}
 
 	if len(input.Metadata) == 0 {

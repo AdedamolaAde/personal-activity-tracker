@@ -30,6 +30,7 @@ type ReminderRepository interface {
 	CreateReminder(context.Context, generateddb.CreateReminderParams) (generateddb.Reminder, error)
 	GetReminderByID(context.Context, generateddb.GetReminderByIDParams) (generateddb.Reminder, error)
 	ListReminders(context.Context, generateddb.ListRemindersParams) ([]generateddb.Reminder, error)
+	CountReminders(context.Context, generateddb.CountRemindersParams) (int64, error)
 	AcknowledgeReminder(context.Context, generateddb.AcknowledgeReminderParams) (generateddb.Reminder, error)
 	CancelReminder(context.Context, generateddb.CancelReminderParams) (generateddb.Reminder, error)
 	ClaimDueReminders(context.Context, int32) ([]generateddb.Reminder, error)
@@ -206,6 +207,38 @@ func (s *ReminderService) List(
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list reminders: %w", err)
+	}
+
+	return result, nil
+}
+
+func (s *ReminderService) Count(
+	ctx context.Context,
+	userID pgtype.UUID,
+	input ListRemindersInput,
+) (int64, error) {
+	if err := validatePagination(input.PageLimit, input.PageOffset); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("status", input.Status, reminderStatuses...); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("channel", input.Channel, reminderChannels...); err != nil {
+		return 0, err
+	}
+
+	result, err := s.reminders.CountReminders(ctx, generateddb.CountRemindersParams{
+		UserID:        userID,
+		Status:        optionalString(input.Status),
+		Channel:       optionalString(input.Channel),
+		ApplicationID: optionalUUID(input.ApplicationID),
+		TaskID:        optionalUUID(input.TaskID),
+		Unread:        input.Unread,
+		RemindFrom:    input.RemindFrom,
+		RemindTo:      input.RemindTo,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count reminders: %w", err)
 	}
 
 	return result, nil

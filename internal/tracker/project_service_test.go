@@ -14,6 +14,7 @@ type projectRepoMock struct {
 	createFn  func(context.Context, generateddb.CreateProjectParams) (generateddb.Project, error)
 	getFn     func(context.Context, generateddb.GetProjectByIDParams) (generateddb.Project, error)
 	listFn    func(context.Context, generateddb.ListProjectsParams) ([]generateddb.Project, error)
+	countFn   func(context.Context, generateddb.CountProjectsParams) (int64, error)
 	updateFn  func(context.Context, generateddb.UpdateProjectParams) (generateddb.Project, error)
 	archiveFn func(context.Context, generateddb.ArchiveProjectParams) (int64, error)
 }
@@ -46,6 +47,16 @@ func (m *projectRepoMock) ListProjects(
 		return m.listFn(ctx, p)
 	}
 	return []generateddb.Project{}, nil
+}
+
+func (m *projectRepoMock) CountProjects(
+	ctx context.Context,
+	p generateddb.CountProjectsParams,
+) (int64, error) {
+	if m.countFn != nil {
+		return m.countFn(ctx, p)
+	}
+	return 0, nil
 }
 
 func (m *projectRepoMock) UpdateProject(

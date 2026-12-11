@@ -15,6 +15,7 @@ type projectHandlerRepoMock struct {
 	createFn  func(context.Context, generateddb.CreateProjectParams) (generateddb.Project, error)
 	getFn     func(context.Context, generateddb.GetProjectByIDParams) (generateddb.Project, error)
 	listFn    func(context.Context, generateddb.ListProjectsParams) ([]generateddb.Project, error)
+	countFn   func(context.Context, generateddb.CountProjectsParams) (int64, error)
 	updateFn  func(context.Context, generateddb.UpdateProjectParams) (generateddb.Project, error)
 	archiveFn func(context.Context, generateddb.ArchiveProjectParams) (int64, error)
 }
@@ -47,6 +48,16 @@ func (m *projectHandlerRepoMock) ListProjects(
 		return m.listFn(ctx, arg)
 	}
 	return []generateddb.Project{}, nil
+}
+
+func (m *projectHandlerRepoMock) CountProjects(
+	ctx context.Context,
+	p generateddb.CountProjectsParams,
+) (int64, error) {
+	if m.countFn != nil {
+		return m.countFn(ctx, p)
+	}
+	return 0, nil
 }
 
 func (m *projectHandlerRepoMock) UpdateProject(
@@ -219,6 +230,9 @@ func TestListProjectsHandlerSuccess(t *testing.T) {
 				},
 			}, nil
 		},
+		countFn: func(context.Context, generateddb.CountProjectsParams) (int64, error) {
+			return 2, nil
+		},
 	}
 
 	handler := newProjectTestHandler(repo)
@@ -246,6 +260,12 @@ func TestListProjectsHandlerSuccess(t *testing.T) {
 	if received.PageLimit != 10 || received.PageOffset != 5 {
 		t.Fatalf("unexpected pagination: limit=%d offset=%d", received.PageLimit, received.PageOffset)
 	}
+
+	envelope := decodeHandlerEnvelope[[]projectResponse](t, recorder)
+	if len(envelope.Data) != 1 || envelope.Data[0].Name != "Personal Tracker" {
+		t.Fatalf("unexpected project list: %+v", envelope.Data)
+	}
+	assertListMeta(t, envelope.Meta.Page, envelope.Meta.PageSize, envelope.Meta.Total, 1, 10, 2)
 }
 
 func TestGetProjectHandlerNotFound(t *testing.T) {

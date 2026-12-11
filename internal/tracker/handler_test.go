@@ -12,6 +12,7 @@ import (
 
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -102,7 +103,9 @@ func performAuthenticatedHandlerRequest(
 	}
 
 	sessionService := auth.NewSessionService(sessionRepository)
-	authenticatedHandler := auth.AuthMiddleware(sessionService, router)
+	authenticatedHandler := observability.RequestID(
+		auth.AuthMiddleware(sessionService, router),
+	)
 
 	request := httptest.NewRequest(
 		method,
@@ -122,19 +125,87 @@ func performAuthenticatedHandlerRequest(
 	return recorder
 }
 
+type handlerEnvelope[T any] struct {
+	Data T `json:"data"`
+	Meta struct {
+		RequestID string `json:"request_id"`
+		Page      int32  `json:"page"`
+		PageSize  int32  `json:"page_size"`
+		Total     int64  `json:"total"`
+	} `json:"meta"`
+}
+
 func decodeHandlerResponse[T any](
 	t *testing.T,
 	recorder *httptest.ResponseRecorder,
 ) T {
 	t.Helper()
 
-	var result T
+	envelope := decodeHandlerEnvelope[T](t, recorder)
+	if envelope.Meta.RequestID == "" {
+		t.Fatal("expected request_id in response meta")
+	}
 
-	if err := json.NewDecoder(recorder.Body).Decode(&result); err != nil {
+	return envelope.Data
+}
+
+func decodeHandlerEnvelope[T any](
+	t *testing.T,
+	recorder *httptest.ResponseRecorder,
+) handlerEnvelope[T] {
+	t.Helper()
+
+	var envelope handlerEnvelope[T]
+	if err := json.NewDecoder(recorder.Body).Decode(&envelope); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
 
-	return result
+	return envelope
+}
+
+type handlerErrorEnvelope struct {
+	Error struct {
+		Code      string            `json:"code"`
+		Message   string            `json:"message"`
+		Fields    map[string]string `json:"fields"`
+		RequestID string            `json:"request_id"`
+	} `json:"error"`
+}
+
+func decodeHandlerError(
+	t *testing.T,
+	recorder *httptest.ResponseRecorder,
+) handlerErrorEnvelope {
+	t.Helper()
+
+	var envelope handlerErrorEnvelope
+	if err := json.NewDecoder(recorder.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode error response: %v", err)
+	}
+
+	return envelope
+}
+
+func assertListMeta(
+	t *testing.T,
+	page, pageSize int32,
+	total int64,
+	expectedPage, expectedPageSize int32,
+	expectedTotal int64,
+) {
+	t.Helper()
+
+	if page != expectedPage || pageSize != expectedPageSize || total != expectedTotal {
+		t.Fatalf(
+			"unexpected list meta: page=%d page_size=%d total=%d, want %d/%d/%d",
+			page,
+			pageSize,
+			total,
+			expectedPage,
+			expectedPageSize,
+			expectedTotal,
+		)
+	}
 }
 
 func TestCreateApplicationHandlerSuccess(t *testing.T) {
@@ -202,6 +273,38 @@ func TestCreateApplicationHandlerSuccess(t *testing.T) {
 
 	if string(response.Metadata) != `{}` {
 		t.Fatalf("expected empty metadata object, got %s", response.Metadata)
+	}
+}
+
+func TestCreateApplicationHandlerValidationErrorFields(t *testing.T) {
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/applications",
+		"/applications",
+		`{"role_title":"   "}`,
+		handler.CreateApplication,
+	)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	envelope := decodeHandlerError(t, recorder)
+	if envelope.Error.Code != "VALIDATION_FAILED" {
+		t.Fatalf("unexpected error code: %q", envelope.Error.Code)
+	}
+	if envelope.Error.Fields["role_title"] == "" {
+		t.Fatalf("expected role_title field detail, got %+v", envelope.Error.Fields)
+	}
+	if envelope.Error.RequestID == "" {
+		t.Fatal("expected request_id in error envelope")
 	}
 }
 
@@ -450,6 +553,9 @@ func TestListApplicationsHandlerSuccess(t *testing.T) {
 				Tags:      []string{},
 			}}, nil
 		},
+		countFn: func(context.Context, generateddb.CountApplicationsParams) (int64, error) {
+			return 23, nil
+		},
 	}
 
 	handler := NewHandler(
@@ -497,11 +603,13 @@ func TestListApplicationsHandlerSuccess(t *testing.T) {
 		t.Fatalf("unexpected pagination: limit=%d offset=%d", received.PageLimit, received.PageOffset)
 	}
 
-	response := decodeHandlerResponse[[]applicationResponse](t, recorder)
+	envelope := decodeHandlerEnvelope[[]applicationResponse](t, recorder)
 
-	if len(response) != 1 || response[0].RoleTitle != "Backend Engineer" {
-		t.Fatalf("unexpected list response: %+v", response)
+	if len(envelope.Data) != 1 || envelope.Data[0].RoleTitle != "Backend Engineer" {
+		t.Fatalf("unexpected list response: %+v", envelope.Data)
 	}
+
+	assertListMeta(t, envelope.Meta.Page, envelope.Meta.PageSize, envelope.Meta.Total, 3, 5, 23)
 }
 
 func TestListTasksHandlerSuccess(t *testing.T) {
@@ -520,6 +628,9 @@ func TestListTasksHandlerSuccess(t *testing.T) {
 				Status:   "in_progress",
 				Priority: "urgent",
 			}}, nil
+		},
+		countFn: func(context.Context, generateddb.CountTasksParams) (int64, error) {
+			return 9, nil
 		},
 	}
 
@@ -558,11 +669,13 @@ func TestListTasksHandlerSuccess(t *testing.T) {
 		t.Fatalf("unexpected pagination: limit=%d offset=%d", received.PageLimit, received.PageOffset)
 	}
 
-	response := decodeHandlerResponse[[]taskResponse](t, recorder)
+	envelope := decodeHandlerEnvelope[[]taskResponse](t, recorder)
 
-	if len(response) != 1 || response[0].Title != "Prepare documentation" {
-		t.Fatalf("unexpected list response: %+v", response)
+	if len(envelope.Data) != 1 || envelope.Data[0].Title != "Prepare documentation" {
+		t.Fatalf("unexpected list response: %+v", envelope.Data)
 	}
+
+	assertListMeta(t, envelope.Meta.Page, envelope.Meta.PageSize, envelope.Meta.Total, 1, 8, 9)
 }
 
 func TestListActivitiesHandlerSuccess(t *testing.T) {
@@ -582,6 +695,9 @@ func TestListActivitiesHandlerSuccess(t *testing.T) {
 				Source:       "manual",
 				Tags:         []string{},
 			}}, nil
+		},
+		countFn: func(context.Context, generateddb.CountActivitiesParams) (int64, error) {
+			return 31, nil
 		},
 	}
 
@@ -620,11 +736,13 @@ func TestListActivitiesHandlerSuccess(t *testing.T) {
 		t.Fatalf("unexpected pagination: limit=%d offset=%d", received.PageLimit, received.PageOffset)
 	}
 
-	response := decodeHandlerResponse[[]activityResponse](t, recorder)
+	envelope := decodeHandlerEnvelope[[]activityResponse](t, recorder)
 
-	if len(response) != 1 || response[0].Title != "Research architecture" {
-		t.Fatalf("unexpected list response: %+v", response)
+	if len(envelope.Data) != 1 || envelope.Data[0].Title != "Research architecture" {
+		t.Fatalf("unexpected list response: %+v", envelope.Data)
 	}
+
+	assertListMeta(t, envelope.Meta.Page, envelope.Meta.PageSize, envelope.Meta.Total, 1, 12, 31)
 }
 
 func TestUpdateApplicationHandlerSuccess(t *testing.T) {

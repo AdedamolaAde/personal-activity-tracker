@@ -22,6 +22,7 @@ type ActivityRepository interface {
 	CreateActivity(context.Context, generateddb.CreateActivityParams) (generateddb.Activity, error)
 	GetActivityByID(context.Context, generateddb.GetActivityByIDParams) (generateddb.Activity, error)
 	ListActivities(context.Context, generateddb.ListActivitiesParams) ([]generateddb.Activity, error)
+	CountActivities(context.Context, generateddb.CountActivitiesParams) (int64, error)
 }
 
 type ActivityService struct {
@@ -158,6 +159,37 @@ func (s *ActivityService) List(
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list activities: %w", err)
+	}
+
+	return result, nil
+}
+
+func (s *ActivityService) Count(
+	ctx context.Context,
+	userID pgtype.UUID,
+	input ListActivitiesInput,
+) (int64, error) {
+	if err := validatePagination(input.PageLimit, input.PageOffset); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("activity_type", input.ActivityType, activityTypes...); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("source", input.Source, activitySources...); err != nil {
+		return 0, err
+	}
+
+	result, err := s.activities.CountActivities(ctx, generateddb.CountActivitiesParams{
+		UserID:        userID,
+		ActivityType:  optionalString(input.ActivityType),
+		Source:        optionalString(input.Source),
+		ApplicationID: optionalUUID(input.ApplicationID),
+		TaskID:        optionalUUID(input.TaskID),
+		OccurredFrom:  input.OccurredFrom,
+		OccurredTo:    input.OccurredTo,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count activities: %w", err)
 	}
 
 	return result, nil

@@ -10,8 +10,10 @@ Current state after `a3a8f7d` and `1e93487`:
   PostgreSQL integration tests.
 - `EMAIL_DELIVERY_ENABLED` (default `false`) gates the email channel for both
   manually scheduled and automatically generated reminders.
-- The API still uses bare DTOs, `PUT` plus a body `version`, and `409`
-  conflicts instead of the design's envelopes, `PATCH` + `If-Match`, and `412`.
+- The API uses the shared `data`/`meta` and `error` envelopes, with request IDs
+  and pagination metadata on every list response.
+- The API still uses `PUT` plus a body `version` and `409` conflicts instead of
+  the design's `PATCH` + `If-Match` and `412`.
 - Not implemented yet: companies, application events/history, dashboard,
   agenda, insights, capture, import/export, CSRF, rate limiting, the
   registration switch, frontend, CLI.
@@ -52,7 +54,7 @@ Acceptance:
 
 ---
 
-## Task 2 — API envelopes, request IDs, and pagination metadata
+## Task 2 — ✅ Complete: API envelopes, request IDs, and pagination metadata
 
 **Goal:** make success and error responses match the design's single contract.
 
@@ -71,6 +73,19 @@ Acceptance:
 - Errors carry `request_id`, a stable machine-readable code, and field details
   where validation failed.
 - Pagination metadata is present and documented for every list endpoint.
+
+Delivered:
+
+- `internal/apiresponse` owns the success, list, and error envelopes and the
+  stable error codes: `INVALID_REQUEST`, `VALIDATION_FAILED`, `UNAUTHORIZED`,
+  `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`,
+  `METHOD_NOT_ALLOWED`, and `INTERNAL_ERROR`.
+- Every success and error path, including the panic recoverer, router 404s, and
+  router 405s, writes through that package.
+- List handlers run matching `Count*` queries and return `page`, `page_size`,
+  and `total`; `page_size` stays capped at 100.
+- OpenAPI defines `Meta`, `ListMeta`, `ErrorBody`, and a response wrapper for
+  each resource and list.
 
 ---
 

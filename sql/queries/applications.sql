@@ -129,6 +129,37 @@ LIMIT LEAST(GREATEST(sqlc.arg(page_limit)::int, 1), 100)
 OFFSET GREATEST(sqlc.arg(page_offset)::int, 0);
 
 
+-- name: CountApplications :one
+SELECT count(*)
+FROM applications
+WHERE user_id = sqlc.arg(user_id)
+  AND archived_at IS NULL
+  AND (
+      sqlc.narg(status)::text IS NULL
+      OR status = sqlc.narg(status)::text
+  )
+  AND (
+      sqlc.narg(priority)::text IS NULL
+      OR priority = sqlc.narg(priority)::text
+  )
+  AND (
+      sqlc.narg(company_id)::uuid IS NULL
+      OR company_id = sqlc.narg(company_id)::uuid
+  )
+  AND (
+      sqlc.narg(deadline_from)::timestamptz IS NULL
+      OR deadline_at >= sqlc.narg(deadline_from)::timestamptz
+  )
+  AND (
+      sqlc.narg(deadline_to)::timestamptz IS NULL
+      OR deadline_at <= sqlc.narg(deadline_to)::timestamptz
+  )
+  AND (
+      sqlc.narg(search_query)::text IS NULL
+      OR search @@ plainto_tsquery('simple', sqlc.narg(search_query)::text)
+  );
+
+
 -- name: UpdateApplication :one
 WITH previous AS (
     SELECT status, deadline_at

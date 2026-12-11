@@ -47,6 +47,62 @@ func (q *Queries) ArchiveApplication(ctx context.Context, arg ArchiveApplication
 	return column_1, err
 }
 
+const countApplications = `-- name: CountApplications :one
+SELECT count(*)
+FROM applications
+WHERE user_id = $1
+  AND archived_at IS NULL
+  AND (
+      $2::text IS NULL
+      OR status = $2::text
+  )
+  AND (
+      $3::text IS NULL
+      OR priority = $3::text
+  )
+  AND (
+      $4::uuid IS NULL
+      OR company_id = $4::uuid
+  )
+  AND (
+      $5::timestamptz IS NULL
+      OR deadline_at >= $5::timestamptz
+  )
+  AND (
+      $6::timestamptz IS NULL
+      OR deadline_at <= $6::timestamptz
+  )
+  AND (
+      $7::text IS NULL
+      OR search @@ plainto_tsquery('simple', $7::text)
+  )
+`
+
+type CountApplicationsParams struct {
+	UserID       pgtype.UUID        `json:"user_id"`
+	Status       *string            `json:"status"`
+	Priority     *string            `json:"priority"`
+	CompanyID    pgtype.UUID        `json:"company_id"`
+	DeadlineFrom pgtype.Timestamptz `json:"deadline_from"`
+	DeadlineTo   pgtype.Timestamptz `json:"deadline_to"`
+	SearchQuery  *string            `json:"search_query"`
+}
+
+func (q *Queries) CountApplications(ctx context.Context, arg CountApplicationsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countApplications,
+		arg.UserID,
+		arg.Status,
+		arg.Priority,
+		arg.CompanyID,
+		arg.DeadlineFrom,
+		arg.DeadlineTo,
+		arg.SearchQuery,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createApplication = `-- name: CreateApplication :one
 WITH new_application AS (
     INSERT INTO applications (

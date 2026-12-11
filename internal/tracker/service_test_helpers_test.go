@@ -11,6 +11,7 @@ type applicationRepoMock struct {
 	createFn  func(context.Context, generateddb.CreateApplicationParams) (generateddb.Application, error)
 	getFn     func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error)
 	listFn    func(context.Context, generateddb.ListApplicationsParams) ([]generateddb.Application, error)
+	countFn   func(context.Context, generateddb.CountApplicationsParams) (int64, error)
 	updateFn  func(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error)
 	archiveFn func(context.Context, generateddb.ArchiveApplicationParams) (int64, error)
 }
@@ -27,6 +28,13 @@ func (m *applicationRepoMock) ListApplications(ctx context.Context, p generatedd
 	return m.listFn(ctx, p)
 }
 
+func (m *applicationRepoMock) CountApplications(ctx context.Context, p generateddb.CountApplicationsParams) (int64, error) {
+	if m.countFn == nil {
+		return 0, nil
+	}
+	return m.countFn(ctx, p)
+}
+
 func (m *applicationRepoMock) UpdateApplication(ctx context.Context, p generateddb.UpdateApplicationParams) (generateddb.Application, error) {
 	return m.updateFn(ctx, p)
 }
@@ -39,6 +47,7 @@ type taskRepoMock struct {
 	createFn  func(context.Context, generateddb.CreateTaskParams) (generateddb.Task, error)
 	getFn     func(context.Context, generateddb.GetTaskByIDParams) (generateddb.Task, error)
 	listFn    func(context.Context, generateddb.ListTasksParams) ([]generateddb.Task, error)
+	countFn   func(context.Context, generateddb.CountTasksParams) (int64, error)
 	updateFn  func(context.Context, generateddb.UpdateTaskParams) (generateddb.Task, error)
 	archiveFn func(context.Context, generateddb.ArchiveTaskParams) (int64, error)
 }
@@ -55,6 +64,13 @@ func (m *taskRepoMock) ListTasks(ctx context.Context, p generateddb.ListTasksPar
 	return m.listFn(ctx, p)
 }
 
+func (m *taskRepoMock) CountTasks(ctx context.Context, p generateddb.CountTasksParams) (int64, error) {
+	if m.countFn == nil {
+		return 0, nil
+	}
+	return m.countFn(ctx, p)
+}
+
 func (m *taskRepoMock) UpdateTask(ctx context.Context, p generateddb.UpdateTaskParams) (generateddb.Task, error) {
 	return m.updateFn(ctx, p)
 }
@@ -67,6 +83,7 @@ type activityRepoMock struct {
 	createFn func(context.Context, generateddb.CreateActivityParams) (generateddb.Activity, error)
 	getFn    func(context.Context, generateddb.GetActivityByIDParams) (generateddb.Activity, error)
 	listFn   func(context.Context, generateddb.ListActivitiesParams) ([]generateddb.Activity, error)
+	countFn  func(context.Context, generateddb.CountActivitiesParams) (int64, error)
 }
 
 func (m *activityRepoMock) CreateActivity(ctx context.Context, p generateddb.CreateActivityParams) (generateddb.Activity, error) {
@@ -81,10 +98,18 @@ func (m *activityRepoMock) ListActivities(ctx context.Context, p generateddb.Lis
 	return m.listFn(ctx, p)
 }
 
+func (m *activityRepoMock) CountActivities(ctx context.Context, p generateddb.CountActivitiesParams) (int64, error) {
+	if m.countFn == nil {
+		return 0, nil
+	}
+	return m.countFn(ctx, p)
+}
+
 type reminderRepoMock struct {
 	createFn  func(context.Context, generateddb.CreateReminderParams) (generateddb.Reminder, error)
 	getFn     func(context.Context, generateddb.GetReminderByIDParams) (generateddb.Reminder, error)
 	listFn    func(context.Context, generateddb.ListRemindersParams) ([]generateddb.Reminder, error)
+	countFn   func(context.Context, generateddb.CountRemindersParams) (int64, error)
 	ackFn     func(context.Context, generateddb.AcknowledgeReminderParams) (generateddb.Reminder, error)
 	cancelFn  func(context.Context, generateddb.CancelReminderParams) (generateddb.Reminder, error)
 	claimFn   func(context.Context, int32) ([]generateddb.Reminder, error)
@@ -114,6 +139,13 @@ func (m *reminderRepoMock) ListReminders(ctx context.Context, p generateddb.List
 		return nil, nil
 	}
 	return m.listFn(ctx, p)
+}
+
+func (m *reminderRepoMock) CountReminders(ctx context.Context, p generateddb.CountRemindersParams) (int64, error) {
+	if m.countFn == nil {
+		return 0, nil
+	}
+	return m.countFn(ctx, p)
 }
 
 func (m *reminderRepoMock) AcknowledgeReminder(ctx context.Context, p generateddb.AcknowledgeReminderParams) (generateddb.Reminder, error) {

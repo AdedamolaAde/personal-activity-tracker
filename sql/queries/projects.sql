@@ -54,6 +54,22 @@ LIMIT LEAST(GREATEST(sqlc.arg(page_limit)::int, 1), 100)
 OFFSET GREATEST(sqlc.arg(page_offset)::int, 0);
 
 
+-- name: CountProjects :one
+SELECT count(*)
+FROM projects
+WHERE user_id = sqlc.arg(user_id)
+  AND archived_at IS NULL
+  AND (
+      sqlc.narg(status)::text IS NULL
+      OR status = sqlc.narg(status)::text
+  )
+  AND (
+      sqlc.narg(search_query)::text IS NULL
+      OR name ILIKE '%' || sqlc.narg(search_query)::text || '%'
+      OR COALESCE(description, '') ILIKE '%' || sqlc.narg(search_query)::text || '%'
+  );
+
+
 -- name: UpdateProject :one
 UPDATE projects
 SET

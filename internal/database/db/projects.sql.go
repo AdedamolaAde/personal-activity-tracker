@@ -35,6 +35,35 @@ func (q *Queries) ArchiveProject(ctx context.Context, arg ArchiveProjectParams) 
 	return result.RowsAffected(), nil
 }
 
+const countProjects = `-- name: CountProjects :one
+SELECT count(*)
+FROM projects
+WHERE user_id = $1
+  AND archived_at IS NULL
+  AND (
+      $2::text IS NULL
+      OR status = $2::text
+  )
+  AND (
+      $3::text IS NULL
+      OR name ILIKE '%' || $3::text || '%'
+      OR COALESCE(description, '') ILIKE '%' || $3::text || '%'
+  )
+`
+
+type CountProjectsParams struct {
+	UserID      pgtype.UUID `json:"user_id"`
+	Status      *string     `json:"status"`
+	SearchQuery *string     `json:"search_query"`
+}
+
+func (q *Queries) CountProjects(ctx context.Context, arg CountProjectsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjects, arg.UserID, arg.Status, arg.SearchQuery)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (
     user_id,

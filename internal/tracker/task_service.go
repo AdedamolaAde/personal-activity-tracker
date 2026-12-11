@@ -17,6 +17,7 @@ type TaskRepository interface {
 	CreateTask(context.Context, generateddb.CreateTaskParams) (generateddb.Task, error)
 	GetTaskByID(context.Context, generateddb.GetTaskByIDParams) (generateddb.Task, error)
 	ListTasks(context.Context, generateddb.ListTasksParams) ([]generateddb.Task, error)
+	CountTasks(context.Context, generateddb.CountTasksParams) (int64, error)
 	UpdateTask(context.Context, generateddb.UpdateTaskParams) (generateddb.Task, error)
 	ArchiveTask(context.Context, generateddb.ArchiveTaskParams) (int64, error)
 }
@@ -159,6 +160,37 @@ func (s *TaskService) List(
 	return result, nil
 }
 
+func (s *TaskService) Count(
+	ctx context.Context,
+	userID pgtype.UUID,
+	input ListTasksInput,
+) (int64, error) {
+	if err := validatePagination(input.PageLimit, input.PageOffset); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("status", input.Status, taskStatuses...); err != nil {
+		return 0, err
+	}
+	if err := validateOptionalEnum("priority", input.Priority, priorities...); err != nil {
+		return 0, err
+	}
+
+	result, err := s.tasks.CountTasks(ctx, generateddb.CountTasksParams{
+		UserID:        userID,
+		Status:        optionalString(input.Status),
+		Priority:      optionalString(input.Priority),
+		ProjectID:     optionalUUID(input.ProjectID),
+		ApplicationID: optionalUUID(input.ApplicationID),
+		DueFrom:       input.DueFrom,
+		DueTo:         input.DueTo,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count tasks: %w", err)
+	}
+
+	return result, nil
+}
+
 func (s *TaskService) Update(
 	ctx context.Context,
 	id, userID pgtype.UUID,
@@ -178,7 +210,7 @@ func (s *TaskService) Update(
 		return generateddb.Task{}, err
 	}
 	if input.Version < 1 {
-		return generateddb.Task{}, fmt.Errorf("%w: version must be positive", ErrInvalidInput)
+		return generateddb.Task{}, &ValidationError{Field: "version", Message: "version must be positive"}
 	}
 
 	result, err := s.tasks.UpdateTask(ctx, generateddb.UpdateTaskParams{

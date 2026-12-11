@@ -97,6 +97,37 @@ LIMIT LEAST(GREATEST(sqlc.arg(page_limit)::int, 1), 100)
 OFFSET GREATEST(sqlc.arg(page_offset)::int, 0);
 
 
+-- name: CountTasks :one
+SELECT count(*)
+FROM tasks
+WHERE user_id = sqlc.arg(user_id)
+  AND archived_at IS NULL
+  AND (
+      sqlc.narg(status)::text IS NULL
+      OR status = sqlc.narg(status)::text
+  )
+  AND (
+      sqlc.narg(priority)::text IS NULL
+      OR priority = sqlc.narg(priority)::text
+  )
+  AND (
+      sqlc.narg(project_id)::uuid IS NULL
+      OR project_id = sqlc.narg(project_id)::uuid
+  )
+  AND (
+      sqlc.narg(application_id)::uuid IS NULL
+      OR application_id = sqlc.narg(application_id)::uuid
+  )
+  AND (
+      sqlc.narg(due_from)::timestamptz IS NULL
+      OR due_at >= sqlc.narg(due_from)::timestamptz
+  )
+  AND (
+      sqlc.narg(due_to)::timestamptz IS NULL
+      OR due_at <= sqlc.narg(due_to)::timestamptz
+  );
+
+
 -- name: UpdateTask :one
 WITH updated AS (
     UPDATE tasks
