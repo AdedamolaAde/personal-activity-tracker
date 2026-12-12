@@ -56,15 +56,15 @@ type ListProjectsInput struct {
 }
 
 type UpdateProjectInput struct {
-	Name          string
-	Description   *string
-	Status        string
-	RepositoryURL *string
-	LiveURL       *string
-	StartedAt     pgtype.Date
-	TargetDate    pgtype.Date
-	CompletedAt   pgtype.Timestamptz
-	Tags          []string
+	Name          patchField[string]
+	Description   patchField[string]
+	Status        patchField[string]
+	RepositoryURL patchField[string]
+	LiveURL       patchField[string]
+	StartedAt     patchField[pgtype.Date]
+	TargetDate    patchField[pgtype.Date]
+	CompletedAt   patchField[pgtype.Timestamptz]
+	Tags          patchField[[]string]
 	Version       int32
 }
 
@@ -185,33 +185,46 @@ func (s *ProjectService) Update(
 	id, userID pgtype.UUID,
 	input UpdateProjectInput,
 ) (generateddb.Project, error) {
-	input.Name = strings.TrimSpace(input.Name)
-	input.Status = strings.TrimSpace(input.Status)
-
-	if err := validateRequiredText("name", input.Name); err != nil {
-		return generateddb.Project{}, err
-	}
-	if err := validateEnum("status", input.Status, projectStatuses...); err != nil {
-		return generateddb.Project{}, err
-	}
 	if input.Version < 1 {
 		return generateddb.Project{}, &ValidationError{Field: "version", Message: "version must be positive"}
 	}
 
-	if input.Tags == nil {
-		input.Tags = []string{}
+	existing, err := s.Get(ctx, id, userID)
+	if err != nil {
+		return generateddb.Project{}, err
+	}
+
+	if existing.Version != input.Version {
+		return generateddb.Project{}, ErrVersionConflict
+	}
+
+	name := strings.TrimSpace(mergeString(input.Name, existing.Name))
+	description := mergeOptionalString(input.Description, existing.Description)
+	status := strings.TrimSpace(mergeString(input.Status, existing.Status))
+	repositoryURL := mergeOptionalString(input.RepositoryURL, existing.RepositoryUrl)
+	liveURL := mergeOptionalString(input.LiveURL, existing.LiveUrl)
+	startedAt := mergeDate(input.StartedAt, existing.StartedAt)
+	targetDate := mergeDate(input.TargetDate, existing.TargetDate)
+	completedAt := mergeTimestamp(input.CompletedAt, existing.CompletedAt)
+	tags := mergeTags(input.Tags, existing.Tags)
+
+	if err := validateRequiredText("name", name); err != nil {
+		return generateddb.Project{}, err
+	}
+	if err := validateEnum("status", status, projectStatuses...); err != nil {
+		return generateddb.Project{}, err
 	}
 
 	result, err := s.projects.UpdateProject(ctx, generateddb.UpdateProjectParams{
-		Name:          input.Name,
-		Description:   optionalString(input.Description),
-		Status:        input.Status,
-		RepositoryUrl: optionalString(input.RepositoryURL),
-		LiveUrl:       optionalString(input.LiveURL),
-		StartedAt:     input.StartedAt,
-		TargetDate:    input.TargetDate,
-		CompletedAt:   input.CompletedAt,
-		Tags:          input.Tags,
+		Name:          name,
+		Description:   optionalString(description),
+		Status:        status,
+		RepositoryUrl: optionalString(repositoryURL),
+		LiveUrl:       optionalString(liveURL),
+		StartedAt:     startedAt,
+		TargetDate:    targetDate,
+		CompletedAt:   completedAt,
+		Tags:          tags,
 		ID:            id,
 		UserID:        userID,
 		Version:       input.Version,

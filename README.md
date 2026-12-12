@@ -55,6 +55,34 @@ Errors use one shape with a stable machine-readable `code`, a human-readable
 }
 ```
 
+## Partial updates and optimistic concurrency
+
+Application, task, and project updates use `PATCH` with partial JSON bodies.
+Omitted properties keep their current values; sending `null` clears a nullable
+property. `version` is read-only and appears only in responses, not in update
+requests.
+
+Every update must include a strong `If-Match` entity tag containing the version
+returned by the previous read or write:
+
+```http
+PATCH /api/v1/tasks/6f1c... HTTP/1.1
+If-Match: "4"
+Content-Type: application/json
+
+{"status": "done"}
+```
+
+| Condition | Status | Error code |
+| --- | --- | --- |
+| `If-Match` missing | `428` | `PRECONDITION_REQUIRED` |
+| `If-Match` malformed | `400` | `INVALID_REQUEST` |
+| Stored version no longer matches | `412` | `VERSION_CONFLICT` |
+| Update succeeds | `200` | — |
+
+Successful updates return the new version in both the response body and the
+`ETag` header, for example `ETag: "5"`.
+
 ## Development
 
 ```sh

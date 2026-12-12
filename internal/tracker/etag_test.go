@@ -74,7 +74,7 @@ func TestRequireIfMatch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPut, "/", nil)
+			request := httptest.NewRequest(http.MethodPatch, "/", nil)
 
 			if tt.header != "" {
 				request.Header.Set("If-Match", tt.header)

@@ -1103,11 +1103,11 @@ func TestRouterUpdateApplicationAcceptsWriteScope(t *testing.T) {
 
 	response := performIntegrationRequestWithHeaders(
 		env.router,
-		http.MethodPut,
+		http.MethodPatch,
 		"/api/v1/applications/"+integrationApplicationID.String(),
 		"",
 		integrationAccessToken,
-		`{"role_title":"Backend Developer","status":"preparing","priority":"high","version":1}`,
+		`{"role_title":"Backend Developer","status":"preparing","priority":"high"}`,
 		map[string]string{
 			"If-Match": `"1"`,
 		},
@@ -1142,6 +1142,67 @@ func TestRouterUpdateApplicationAcceptsWriteScope(t *testing.T) {
 	}
 }
 
+func TestRouterUpdateApplicationRequiresIfMatch(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPatch,
+		"/api/v1/applications/"+integrationApplicationID.String(),
+		"",
+		integrationAccessToken,
+		`{"role_title":"Backend Developer"}`,
+	)
+
+	if response.Code != http.StatusPreconditionRequired {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusPreconditionRequired,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.applicationRepo.updateCalled {
+		t.Fatal("application should not be updated without If-Match")
+	}
+}
+
+func TestRouterUpdateApplicationStaleVersionReturnsPreconditionFailed(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:write"},
+	)
+
+	response := performIntegrationRequestWithHeaders(
+		env.router,
+		http.MethodPatch,
+		"/api/v1/applications/"+integrationApplicationID.String(),
+		"",
+		integrationAccessToken,
+		`{"role_title":"Backend Developer"}`,
+		map[string]string{
+			"If-Match": `"2"`,
+		},
+	)
+
+	if response.Code != http.StatusPreconditionFailed {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusPreconditionFailed,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.applicationRepo.updateCalled {
+		t.Fatal("application should not be updated for a stale version")
+	}
+}
+
 func TestRouterUpdateApplicationRejectsMissingWriteScope(t *testing.T) {
 	env := newIntegrationTestEnvironment(
 		t,
@@ -1150,11 +1211,11 @@ func TestRouterUpdateApplicationRejectsMissingWriteScope(t *testing.T) {
 
 	response := performIntegrationRequest(
 		env.router,
-		http.MethodPut,
+		http.MethodPatch,
 		"/api/v1/applications/"+integrationApplicationID.String(),
 		"",
 		integrationAccessToken,
-		`{"role_title":"Backend Developer","status":"preparing","priority":"high","version":1}`,
+		`{"role_title":"Backend Developer","status":"preparing","priority":"high"}`,
 	)
 
 	if response.Code != http.StatusForbidden {
@@ -1595,11 +1656,11 @@ func TestRouterUpdateTaskAcceptsWriteScope(t *testing.T) {
 
 	response := performIntegrationRequestWithHeaders(
 		env.router,
-		http.MethodPut,
+		http.MethodPatch,
 		"/api/v1/tasks/"+integrationTaskID.String(),
 		"",
 		integrationAccessToken,
-		`{"title":"Updated task","status":"in_progress","priority":"high","version":1}`,
+		`{"title":"Updated task","status":"in_progress","priority":"high"}`,
 		map[string]string{
 			"If-Match": `"1"`,
 		},
@@ -1642,11 +1703,11 @@ func TestRouterUpdateTaskRejectsMissingWriteScope(t *testing.T) {
 
 	response := performIntegrationRequest(
 		env.router,
-		http.MethodPut,
+		http.MethodPatch,
 		"/api/v1/tasks/"+integrationTaskID.String(),
 		"",
 		integrationAccessToken,
-		`{"title":"Updated task","status":"in_progress","priority":"high","version":1}`,
+		`{"title":"Updated task","status":"in_progress","priority":"high"}`,
 	)
 
 	if response.Code != http.StatusForbidden {

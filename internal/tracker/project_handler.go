@@ -31,16 +31,15 @@ type createProjectRequest struct {
 }
 
 type updateProjectRequest struct {
-	Name          string   `json:"name"`
-	Description   *string  `json:"description"`
-	Status        string   `json:"status"`
-	RepositoryURL *string  `json:"repository_url"`
-	LiveURL       *string  `json:"live_url"`
-	StartedAt     string   `json:"started_at"`
-	TargetDate    string   `json:"target_date"`
-	CompletedAt   string   `json:"completed_at"`
-	Tags          []string `json:"tags"`
-	Version       int32    `json:"version"`
+	Name          patchField[string]    `json:"name"`
+	Description   patchField[string]    `json:"description"`
+	Status        patchField[string]    `json:"status"`
+	RepositoryURL patchField[string]    `json:"repository_url"`
+	LiveURL       patchField[string]    `json:"live_url"`
+	StartedAt     patchField[string]    `json:"started_at"`
+	TargetDate    patchField[string]    `json:"target_date"`
+	CompletedAt   patchField[time.Time] `json:"completed_at"`
+	Tags          patchField[[]string]  `json:"tags"`
 }
 
 type projectResponse struct {
@@ -265,11 +264,13 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	startedAt, targetDate, completedAt, err := parseProjectDates(
-		request.StartedAt,
-		request.TargetDate,
-		request.CompletedAt,
-	)
+	startedAt, err := convertDatePatch(request.StartedAt)
+	if err != nil {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid project date")
+		return
+	}
+
+	targetDate, err := convertDatePatch(request.TargetDate)
 	if err != nil {
 		writeAPIError(w, r, http.StatusBadRequest, "invalid project date")
 		return
@@ -289,7 +290,7 @@ func (h *ProjectHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		LiveURL:       request.LiveURL,
 		StartedAt:     startedAt,
 		TargetDate:    targetDate,
-		CompletedAt:   completedAt,
+		CompletedAt:   convertTimestampPatch(request.CompletedAt),
 		Tags:          request.Tags,
 		Version:       expectedVersion,
 	})

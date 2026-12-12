@@ -248,7 +248,7 @@ func respondServiceError(
 		apiresponse.WriteError(
 			w,
 			r,
-			http.StatusConflict,
+			http.StatusPreconditionFailed,
 			apiresponse.CodeVersionConflict,
 			"record was modified by another request",
 		)
@@ -324,24 +324,23 @@ type createApplicationRequest struct {
 }
 
 type updateApplicationRequest struct {
-	CompanyID      string          `json:"company_id"`
-	RoleTitle      string          `json:"role_title"`
-	EmploymentType *string         `json:"employment_type"`
-	WorkMode       *string         `json:"work_mode"`
-	Location       *string         `json:"location"`
-	JobURL         *string         `json:"job_url"`
-	Source         *string         `json:"source"`
-	Status         string          `json:"status"`
-	Priority       string          `json:"priority"`
-	DeadlineAt     *time.Time      `json:"deadline_at"`
-	AppliedAt      *time.Time      `json:"applied_at"`
-	NextFollowUpAt *time.Time      `json:"next_follow_up_at"`
-	ContactName    *string         `json:"contact_name"`
-	ContactEmail   *string         `json:"contact_email"`
-	Notes          string          `json:"notes"`
-	Tags           []string        `json:"tags"`
-	Metadata       json.RawMessage `json:"metadata"`
-	Version        int32           `json:"version"`
+	CompanyID      patchField[string]          `json:"company_id"`
+	RoleTitle      patchField[string]          `json:"role_title"`
+	EmploymentType patchField[string]          `json:"employment_type"`
+	WorkMode       patchField[string]          `json:"work_mode"`
+	Location       patchField[string]          `json:"location"`
+	JobURL         patchField[string]          `json:"job_url"`
+	Source         patchField[string]          `json:"source"`
+	Status         patchField[string]          `json:"status"`
+	Priority       patchField[string]          `json:"priority"`
+	DeadlineAt     patchField[time.Time]       `json:"deadline_at"`
+	AppliedAt      patchField[time.Time]       `json:"applied_at"`
+	NextFollowUpAt patchField[time.Time]       `json:"next_follow_up_at"`
+	ContactName    patchField[string]          `json:"contact_name"`
+	ContactEmail   patchField[string]          `json:"contact_email"`
+	Notes          patchField[string]          `json:"notes"`
+	Tags           patchField[[]string]        `json:"tags"`
+	Metadata       patchField[json.RawMessage] `json:"metadata"`
 }
 
 type applicationResponse struct {
@@ -577,7 +576,7 @@ func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	companyID, err := parseOptionalUUID(request.CompanyID)
+	companyID, err := convertUUIDPatch(request.CompanyID)
 	if err != nil {
 		writeAPIError(w, r, http.StatusBadRequest, "invalid company_id")
 		return
@@ -587,17 +586,6 @@ func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
 		return
-	}
-
-	var deadline, applied, followUp pgtype.Timestamptz
-	if request.DeadlineAt != nil {
-		deadline = pgtype.Timestamptz{Time: *request.DeadlineAt, Valid: true}
-	}
-	if request.AppliedAt != nil {
-		applied = pgtype.Timestamptz{Time: *request.AppliedAt, Valid: true}
-	}
-	if request.NextFollowUpAt != nil {
-		followUp = pgtype.Timestamptz{Time: *request.NextFollowUpAt, Valid: true}
 	}
 
 	result, err := h.applications.Update(r.Context(), id, userID, UpdateApplicationInput{
@@ -610,9 +598,9 @@ func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {
 		Source:         request.Source,
 		Status:         request.Status,
 		Priority:       request.Priority,
-		DeadlineAt:     deadline,
-		AppliedAt:      applied,
-		NextFollowUpAt: followUp,
+		DeadlineAt:     convertTimestampPatch(request.DeadlineAt),
+		AppliedAt:      convertTimestampPatch(request.AppliedAt),
+		NextFollowUpAt: convertTimestampPatch(request.NextFollowUpAt),
 		ContactName:    request.ContactName,
 		ContactEmail:   request.ContactEmail,
 		Notes:          request.Notes,
@@ -665,16 +653,15 @@ type createTaskRequest struct {
 }
 
 type updateTaskRequest struct {
-	ProjectID     string     `json:"project_id"`
-	ApplicationID string     `json:"application_id"`
-	Title         string     `json:"title"`
-	Description   string     `json:"description"`
-	Status        string     `json:"status"`
-	Priority      string     `json:"priority"`
-	DueAt         *time.Time `json:"due_at"`
-	StartedAt     *time.Time `json:"started_at"`
-	CompletedAt   *time.Time `json:"completed_at"`
-	Version       int32      `json:"version"`
+	ProjectID     patchField[string]    `json:"project_id"`
+	ApplicationID patchField[string]    `json:"application_id"`
+	Title         patchField[string]    `json:"title"`
+	Description   patchField[string]    `json:"description"`
+	Status        patchField[string]    `json:"status"`
+	Priority      patchField[string]    `json:"priority"`
+	DueAt         patchField[time.Time] `json:"due_at"`
+	StartedAt     patchField[time.Time] `json:"started_at"`
+	CompletedAt   patchField[time.Time] `json:"completed_at"`
 }
 
 type taskResponse struct {
@@ -874,13 +861,13 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	projectID, err := parseOptionalUUID(request.ProjectID)
+	projectID, err := convertUUIDPatch(request.ProjectID)
 	if err != nil {
 		writeAPIError(w, r, http.StatusBadRequest, "invalid project_id")
 		return
 	}
 
-	applicationID, err := parseOptionalUUID(request.ApplicationID)
+	applicationID, err := convertUUIDPatch(request.ApplicationID)
 	if err != nil {
 		writeAPIError(w, r, http.StatusBadRequest, "invalid application_id")
 		return
@@ -892,17 +879,6 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var dueAt, startedAt, completedAt pgtype.Timestamptz
-	if request.DueAt != nil {
-		dueAt = pgtype.Timestamptz{Time: *request.DueAt, Valid: true}
-	}
-	if request.StartedAt != nil {
-		startedAt = pgtype.Timestamptz{Time: *request.StartedAt, Valid: true}
-	}
-	if request.CompletedAt != nil {
-		completedAt = pgtype.Timestamptz{Time: *request.CompletedAt, Valid: true}
-	}
-
 	result, err := h.tasks.Update(r.Context(), id, userID, UpdateTaskInput{
 		ProjectID:     projectID,
 		ApplicationID: applicationID,
@@ -910,9 +886,9 @@ func (h *Handler) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		Description:   request.Description,
 		Status:        request.Status,
 		Priority:      request.Priority,
-		DueAt:         dueAt,
-		StartedAt:     startedAt,
-		CompletedAt:   completedAt,
+		DueAt:         convertTimestampPatch(request.DueAt),
+		StartedAt:     convertTimestampPatch(request.StartedAt),
+		CompletedAt:   convertTimestampPatch(request.CompletedAt),
 		Version:       expectedVersion,
 	})
 	if err != nil {

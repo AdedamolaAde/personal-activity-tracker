@@ -123,7 +123,7 @@ func newRouter(
 
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("applications:write", next)
-		}).Put("/api/v1/applications/{applicationID}", trackerHandler.UpdateApplication)
+		}).Patch("/api/v1/applications/{applicationID}", trackerHandler.UpdateApplication)
 
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("applications:write", next)
@@ -144,7 +144,7 @@ func newRouter(
 
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("tasks:write", next)
-		}).Put("/api/v1/tasks/{taskID}", trackerHandler.UpdateTask)
+		}).Patch("/api/v1/tasks/{taskID}", trackerHandler.UpdateTask)
 
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("tasks:write", next)
@@ -178,7 +178,7 @@ func newRouter(
 
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("projects:write", next)
-		}).Put("/api/v1/projects/{projectID}", projectHandler.UpdateProject)
+		}).Patch("/api/v1/projects/{projectID}", projectHandler.UpdateProject)
 
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("projects:write", next)

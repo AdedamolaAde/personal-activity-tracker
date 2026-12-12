@@ -493,11 +493,9 @@ components:
     UpdateApplicationRequest:
       type: object
       additionalProperties: false
-      required:
-        - role_title
-        - status
-        - priority
-        - version
+      description: >
+        Partial application update. Omit a property to leave it unchanged.
+        Send `null` to clear a nullable property.
       properties:
         company_id:
           type: string
@@ -552,10 +550,6 @@ components:
         metadata:
           type: object
           additionalProperties: true
-        version:
-          type: integer
-          format: int32
-          minimum: 1
 
     Application:
       type: object
@@ -702,23 +696,24 @@ components:
     UpdateTaskRequest:
       type: object
       additionalProperties: false
-      required:
-        - title
-        - status
-        - priority
-        - version
+      description: >
+        Partial task update. Omit a property to leave it unchanged. Send
+        `null` to clear a nullable property.
       properties:
         project_id:
           type: string
           format: uuid
+          nullable: true
         application_id:
           type: string
           format: uuid
+          nullable: true
         title:
           type: string
           minLength: 1
         description:
           type: string
+          nullable: true
         status:
           $ref: "#/components/schemas/TaskStatus"
         priority:
@@ -735,10 +730,6 @@ components:
           type: string
           format: date-time
           nullable: true
-        version:
-          type: integer
-          format: int32
-          minimum: 1
 
     Task:
       type: object
@@ -856,10 +847,9 @@ components:
     UpdateProjectRequest:
       type: object
       additionalProperties: false
-      required:
-        - name
-        - status
-        - version
+      description: >
+        Partial project update. Omit a property to leave it unchanged. Send
+        `null` to clear a nullable property.
       properties:
         name:
           type: string
@@ -891,10 +881,6 @@ components:
           type: array
           items:
             type: string
-        version:
-          type: integer
-          format: int32
-          minimum: 1
 
     Project:
       type: object
@@ -1401,6 +1387,24 @@ components:
       schema:
         type: string
         format: uuid
+    IfMatchParam:
+      name: If-Match
+      in: header
+      required: true
+      description: >
+        Strong entity tag containing the version returned by a previous read
+        or write, for example `"3"`. Missing headers receive 428; malformed
+        tags receive 400 and stale tags receive 412.
+      schema:
+        type: string
+        example: '"3"'
+
+  headers:
+    ETag:
+      description: Current strong entity tag for the updated record.
+      schema:
+        type: string
+        example: '"4"'
 
   responses:
     BadRequest:
@@ -1428,7 +1432,19 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Conflict:
-      description: Conflict such as duplicate email or optimistic version mismatch.
+      description: Conflict such as a duplicate email or unknown field.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PreconditionFailed:
+      description: The If-Match entity tag is stale; the record changed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PreconditionRequired:
+      description: The If-Match header is required for this update.
       content:
         application/json:
           schema:
@@ -1850,15 +1866,13 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
-    put:
+    patch:
       tags: [Applications]
-      summary: Update an application with optimistic concurrency (`applications:write` for Bearer tokens)
+      summary: Partially update an application (`applications:write` for Bearer tokens)
       description: >
-        Replaces the application fields, increments `version`, appends a
-        `status_changed` event when the status changes, sets `applied_at` when
-        the application first becomes `applied`, regenerates deadline reminders
-        when `deadline_at` moves, and cancels pending reminders when the status
-        becomes `rejected`, `withdrawn`, or `archived`.
+        Partially updates only the provided fields and increments `version`.
+        Requires a strong `If-Match` entity tag; a stale tag returns 412 and a
+        missing tag returns 428. It appends a `status_changed` event when the status changes, sets `applied_at` when the application first becomes `applied`, regenerates deadline reminders when `deadline_at` moves, and cancels pending reminders when the status becomes `rejected`, `withdrawn`, or `archived`.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -1869,6 +1883,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: "#/components/parameters/IfMatchParam"
       requestBody:
         required: true
         content:
@@ -1878,6 +1893,9 @@ paths:
       responses:
         "200":
           description: Application updated.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
           content:
             application/json:
               schema:
@@ -1890,8 +1908,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
         "500":
           $ref: "#/components/responses/InternalError"
     delete:
@@ -2040,15 +2060,13 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
-    put:
+    patch:
       tags: [Tasks]
-      summary: Update a task with optimistic concurrency (`tasks:write` for Bearer tokens)
+      summary: Partially update a task (`tasks:write` for Bearer tokens)
       description: >
-        Replaces the task fields and increments `version`. Moving the task to
-        `done` sets `completed_at`, creates exactly one `task_completion`
-        activity, and cancels pending reminders. Moving it to `cancelled` also
-        cancels pending reminders. Moving `due_at` regenerates future
-        reminders.
+        Partially updates only the provided fields and increments `version`.
+        Requires a strong `If-Match` entity tag; a stale tag returns 412 and a
+        missing tag returns 428. Moving the task to `done` sets `completed_at`, creates exactly one `task_completion` activity, and cancels pending reminders. Moving it to `cancelled` also cancels pending reminders. Moving `due_at` regenerates future reminders.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -2059,6 +2077,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: "#/components/parameters/IfMatchParam"
       requestBody:
         required: true
         content:
@@ -2068,6 +2087,9 @@ paths:
       responses:
         "200":
           description: Task updated.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
           content:
             application/json:
               schema:
@@ -2080,8 +2102,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
         "500":
           $ref: "#/components/responses/InternalError"
     delete:
@@ -2325,12 +2349,13 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
-    put:
+    patch:
       tags: [Projects]
-      summary: Update a project with optimistic concurrency (`projects:write` for Bearer tokens)
+      summary: Partially update a project (`projects:write` for Bearer tokens)
       description: >
-        Replaces the project fields and increments `version`. Moving the
-        project to `completed` sets `completed_at` when it is not provided.
+        Partially updates only the provided fields and increments `version`.
+        Requires a strong `If-Match` entity tag; a stale tag returns 412 and a
+        missing tag returns 428. Moving the project to `completed` sets `completed_at` when it is not provided.
       security:
         - SessionCookie: []
         - BearerAuth: []
@@ -2341,6 +2366,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: "#/components/parameters/IfMatchParam"
       requestBody:
         required: true
         content:
@@ -2350,6 +2376,9 @@ paths:
       responses:
         "200":
           description: Project updated.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
           content:
             application/json:
               schema:
@@ -2362,8 +2391,10 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
         "500":
           $ref: "#/components/responses/InternalError"
     delete:

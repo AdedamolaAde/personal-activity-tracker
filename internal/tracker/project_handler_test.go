@@ -297,6 +297,19 @@ func TestUpdateProjectHandlerSuccess(t *testing.T) {
 	var received generateddb.UpdateProjectParams
 
 	repo := &projectHandlerRepoMock{
+		getFn: func(
+			_ context.Context,
+			params generateddb.GetProjectByIDParams,
+		) (generateddb.Project, error) {
+			return generateddb.Project{
+				ID:      params.ID,
+				UserID:  params.UserID,
+				Name:    "Existing project",
+				Status:  "active",
+				Tags:    []string{},
+				Version: 1,
+			}, nil
+		},
 		updateFn: func(
 			_ context.Context,
 			params generateddb.UpdateProjectParams,
@@ -316,13 +329,12 @@ func TestUpdateProjectHandlerSuccess(t *testing.T) {
 	handler := newProjectTestHandler(repo)
 	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
-		http.MethodPut,
+		http.MethodPatch,
 		"/projects/{projectID}",
 		"/projects/"+handlerTestRecordID.String(),
 		`{
 		"name":"Updated Tracker",
 		"status":"completed",
-		"version":1,
 		"tags":["go"]
 	}`,
 		map[string]string{
@@ -348,6 +360,10 @@ func TestUpdateProjectHandlerSuccess(t *testing.T) {
 	if response.Name != "Updated Tracker" {
 		t.Fatalf("unexpected response name: %q", response.Name)
 	}
+
+	if recorder.Header().Get("ETag") != `"2"` {
+		t.Fatalf("expected ETag \"2\", got %q", recorder.Header().Get("ETag"))
+	}
 }
 
 func TestUpdateProjectHandlerRejectsInvalidDate(t *testing.T) {
@@ -365,13 +381,12 @@ func TestUpdateProjectHandlerRejectsInvalidDate(t *testing.T) {
 	handler := newProjectTestHandler(repo)
 	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
-		http.MethodPut,
+		http.MethodPatch,
 		"/projects/{projectID}",
 		"/projects/"+handlerTestRecordID.String(),
 		`{
 		"name":"Project",
 		"status":"active",
-		"version":1,
 		"target_date":"not-a-date"
 	}`,
 		map[string]string{
@@ -409,13 +424,12 @@ func TestUpdateProjectHandlerVersionConflict(t *testing.T) {
 	handler := newProjectTestHandler(repo)
 	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
-		http.MethodPut,
+		http.MethodPatch,
 		"/projects/{projectID}",
 		"/projects/"+handlerTestRecordID.String(),
 		`{
 		"name":"Project",
-		"status":"active",
-		"version":1
+		"status":"active"
 	}`,
 		map[string]string{
 			"If-Match": `"1"`,
@@ -423,8 +437,8 @@ func TestUpdateProjectHandlerVersionConflict(t *testing.T) {
 		handler.UpdateProject,
 	)
 
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expected status 409, got %d: %s", recorder.Code, recorder.Body.String())
+	if recorder.Code != http.StatusPreconditionFailed {
+		t.Fatalf("expected status 412, got %d: %s", recorder.Code, recorder.Body.String())
 	}
 }
 

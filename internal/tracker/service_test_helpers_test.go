@@ -3,6 +3,8 @@ package tracker
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
+
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -21,6 +23,9 @@ func (m *applicationRepoMock) CreateApplication(ctx context.Context, p generated
 }
 
 func (m *applicationRepoMock) GetApplicationByID(ctx context.Context, p generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+	if m.getFn == nil {
+		return generateddb.Application{}, pgx.ErrNoRows
+	}
 	return m.getFn(ctx, p)
 }
 
@@ -57,6 +62,9 @@ func (m *taskRepoMock) CreateTask(ctx context.Context, p generateddb.CreateTaskP
 }
 
 func (m *taskRepoMock) GetTaskByID(ctx context.Context, p generateddb.GetTaskByIDParams) (generateddb.Task, error) {
+	if m.getFn == nil {
+		return generateddb.Task{}, pgx.ErrNoRows
+	}
 	return m.getFn(ctx, p)
 }
 
@@ -202,4 +210,8 @@ func (m *reminderRepoMock) GetUserByID(ctx context.Context, id pgtype.UUID) (gen
 		return generateddb.User{ID: id}, nil
 	}
 	return m.userFn(ctx, id)
+}
+
+func patchValue[T any](value T) patchField[T] {
+	return patchField[T]{Present: true, Value: value}
 }

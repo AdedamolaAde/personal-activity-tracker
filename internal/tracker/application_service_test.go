@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -102,6 +103,16 @@ func TestApplicationUpdateNormalizesMetadataAndTags(t *testing.T) {
 	var received generateddb.UpdateApplicationParams
 
 	repo := &applicationRepoMock{
+		getFn: func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{
+				RoleTitle: "Existing role",
+				Status:    "saved",
+				Priority:  "low",
+				Tags:      []string{"existing"},
+				Metadata:  []byte(`{"existing":true}`),
+				Version:   1,
+			}, nil
+		},
 		updateFn: func(_ context.Context, p generateddb.UpdateApplicationParams) (generateddb.Application, error) {
 			received = p
 			return generateddb.Application{RoleTitle: p.RoleTitle}, nil
@@ -110,9 +121,11 @@ func TestApplicationUpdateNormalizesMetadataAndTags(t *testing.T) {
 
 	service := NewApplicationService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateApplicationInput{
-		RoleTitle: "Backend Engineer",
-		Status:    "applied",
-		Priority:  "medium",
+		RoleTitle: patchValue("Backend Engineer"),
+		Status:    patchValue("applied"),
+		Priority:  patchValue("medium"),
+		Tags:      patchValue([]string{}),
+		Metadata:  patchValue(json.RawMessage{}),
 		Version:   1,
 	})
 
@@ -136,12 +149,21 @@ func TestApplicationUpdateRejectsInvalidMetadataBeforeRepositoryCall(t *testing.
 		},
 	}
 
+	repo.getFn = func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+		return generateddb.Application{
+			RoleTitle: "Existing role",
+			Status:    "saved",
+			Priority:  "low",
+			Version:   1,
+		}, nil
+	}
+
 	service := NewApplicationService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateApplicationInput{
-		RoleTitle: "Backend Engineer",
-		Status:    "applied",
-		Priority:  "medium",
-		Metadata:  []byte("{invalid"),
+		RoleTitle: patchValue("Backend Engineer"),
+		Status:    patchValue("applied"),
+		Priority:  patchValue("medium"),
+		Metadata:  patchValue(json.RawMessage(`{invalid`)),
 		Version:   1,
 	})
 
@@ -165,9 +187,9 @@ func TestApplicationUpdateVersionConflict(t *testing.T) {
 
 	service := NewApplicationService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateApplicationInput{
-		RoleTitle: "Backend Engineer",
-		Status:    "applied",
-		Priority:  "medium",
+		RoleTitle: patchValue("Backend Engineer"),
+		Status:    patchValue("applied"),
+		Priority:  patchValue("medium"),
 		Version:   1,
 	})
 
@@ -188,9 +210,9 @@ func TestApplicationUpdateMissingRecord(t *testing.T) {
 
 	service := NewApplicationService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateApplicationInput{
-		RoleTitle: "Backend Engineer",
-		Status:    "applied",
-		Priority:  "medium",
+		RoleTitle: patchValue("Backend Engineer"),
+		Status:    patchValue("applied"),
+		Priority:  patchValue("medium"),
 		Version:   1,
 	})
 

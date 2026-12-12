@@ -228,6 +228,15 @@ func TestProjectUpdateNormalizesInput(t *testing.T) {
 	var received generateddb.UpdateProjectParams
 
 	repo := &projectRepoMock{
+		getFn: func(context.Context, generateddb.GetProjectByIDParams) (generateddb.Project, error) {
+			return generateddb.Project{
+				Name:          "Existing Project",
+				Status:        "paused",
+				RepositoryUrl: stringPtr("https://example.com/old"),
+				Tags:          []string{"existing"},
+				Version:       1,
+			}, nil
+		},
 		updateFn: func(_ context.Context, p generateddb.UpdateProjectParams) (generateddb.Project, error) {
 			received = p
 			return generateddb.Project{Name: p.Name}, nil
@@ -236,10 +245,10 @@ func TestProjectUpdateNormalizesInput(t *testing.T) {
 
 	service := NewProjectService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateProjectInput{
-		Name:          "  Updated Project  ",
-		Description:   stringPtr("  Updated description  "),
-		Status:        " active ",
-		RepositoryURL: stringPtr(" https://github.com/example/project "),
+		Name:          patchValue("  Updated Project  "),
+		Description:   patchValue("  Updated description  "),
+		Status:        patchValue(" active "),
+		RepositoryURL: patchValue(" https://github.com/example/project "),
 		Version:       1,
 	})
 
@@ -271,8 +280,8 @@ func TestProjectUpdateRejectsInvalidVersion(t *testing.T) {
 
 	service := NewProjectService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateProjectInput{
-		Name:    "Project",
-		Status:  "active",
+		Name:    patchValue("Project"),
+		Status:  patchValue("active"),
 		Version: 0,
 	})
 
@@ -296,8 +305,8 @@ func TestProjectUpdateVersionConflict(t *testing.T) {
 
 	service := NewProjectService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateProjectInput{
-		Name:    "Updated project",
-		Status:  "active",
+		Name:    patchValue("Updated project"),
+		Status:  patchValue("active"),
 		Version: 1,
 	})
 
@@ -318,8 +327,8 @@ func TestProjectUpdateMissingRecord(t *testing.T) {
 
 	service := NewProjectService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateProjectInput{
-		Name:    "Updated project",
-		Status:  "active",
+		Name:    patchValue("Updated project"),
+		Status:  patchValue("active"),
 		Version: 1,
 	})
 

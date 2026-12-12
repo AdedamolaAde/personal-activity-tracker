@@ -774,6 +774,21 @@ func TestUpdateApplicationHandlerSuccess(t *testing.T) {
 	var received generateddb.UpdateApplicationParams
 
 	applicationRepository := &applicationRepoMock{
+		getFn: func(
+			_ context.Context,
+			params generateddb.GetApplicationByIDParams,
+		) (generateddb.Application, error) {
+			return generateddb.Application{
+				ID:        params.ID,
+				UserID:    params.UserID,
+				RoleTitle: "Existing role",
+				Status:    "saved",
+				Priority:  "low",
+				Version:   3,
+				Metadata:  []byte(`{}`),
+				Tags:      []string{},
+			}, nil
+		},
 		updateFn: func(
 			_ context.Context,
 			params generateddb.UpdateApplicationParams,
@@ -799,11 +814,11 @@ func TestUpdateApplicationHandlerSuccess(t *testing.T) {
 		NewActivityService(&activityRepoMock{}),
 	)
 
-	body := `{"role_title":"Backend Developer","status":"preparing","priority":"high","version":3}`
+	body := `{"role_title":"Backend Developer","status":"preparing","priority":"high"}`
 
 	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
-		http.MethodPut,
+		http.MethodPatch,
 		"/applications/{applicationID}",
 		"/applications/"+handlerTestRecordID.String(),
 		body,
@@ -829,6 +844,10 @@ func TestUpdateApplicationHandlerSuccess(t *testing.T) {
 		t.Fatalf("expected version 3, got %d", received.Version)
 	}
 
+	if recorder.Header().Get("ETag") != `"4"` {
+		t.Fatalf("expected ETag \"4\", got %q", recorder.Header().Get("ETag"))
+	}
+
 	if received.RoleTitle != "Backend Developer" {
 		t.Fatalf("unexpected role title: %q", received.RoleTitle)
 	}
@@ -845,6 +864,20 @@ func TestUpdateTaskHandlerSuccess(t *testing.T) {
 	var received generateddb.UpdateTaskParams
 
 	taskRepository := &taskRepoMock{
+		getFn: func(
+			_ context.Context,
+			params generateddb.GetTaskByIDParams,
+		) (generateddb.Task, error) {
+			return generateddb.Task{
+				ID:          params.ID,
+				UserID:      params.UserID,
+				Title:       "Existing task",
+				Description: "Existing description",
+				Status:      "todo",
+				Priority:    "low",
+				Version:     4,
+			}, nil
+		},
 		updateFn: func(
 			_ context.Context,
 			params generateddb.UpdateTaskParams,
@@ -870,10 +903,10 @@ func TestUpdateTaskHandlerSuccess(t *testing.T) {
 
 	recorder := performAuthenticatedHandlerRequestWithHeaders(
 		t,
-		http.MethodPut,
+		http.MethodPatch,
 		"/tasks/{taskID}",
 		"/tasks/"+handlerTestRecordID.String(),
-		`{"title":"Finish documentation","status":"in_progress","priority":"high","version":4}`,
+		`{"title":"Finish documentation","status":"in_progress","priority":"high"}`,
 		map[string]string{
 			"If-Match": `"4"`,
 		},
@@ -904,6 +937,281 @@ func TestUpdateTaskHandlerSuccess(t *testing.T) {
 
 	if response.Version != 5 {
 		t.Fatalf("expected response version 5, got %d", response.Version)
+	}
+
+	if recorder.Header().Get("ETag") != `"5"` {
+		t.Fatalf("expected ETag \"5\", got %q", recorder.Header().Get("ETag"))
+	}
+}
+
+func TestUpdateApplicationHandlerRequiresIfMatch(t *testing.T) {
+	repositoryCalled := false
+
+	applicationRepository := &applicationRepoMock{
+		getFn: func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			repositoryCalled = true
+			return generateddb.Application{Version: 1}, nil
+		},
+		updateFn: func(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error) {
+			repositoryCalled = true
+			return generateddb.Application{}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPatch,
+		"/applications/{applicationID}",
+		"/applications/"+handlerTestRecordID.String(),
+		`{"notes":"Updated"}`,
+		handler.UpdateApplication,
+	)
+
+	if recorder.Code != http.StatusPreconditionRequired {
+		t.Fatalf("expected status 428, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	envelope := decodeHandlerError(t, recorder)
+	if envelope.Error.Code != "PRECONDITION_REQUIRED" {
+		t.Fatalf("unexpected error code: %q", envelope.Error.Code)
+	}
+
+	if repositoryCalled {
+		t.Fatal("repository should not be called without If-Match")
+	}
+}
+
+func TestUpdateApplicationHandlerRejectsMalformedIfMatch(t *testing.T) {
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
+		t,
+		http.MethodPatch,
+		"/applications/{applicationID}",
+		"/applications/"+handlerTestRecordID.String(),
+		`{"notes":"Updated"}`,
+		map[string]string{"If-Match": "3"},
+		handler.UpdateApplication,
+	)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	envelope := decodeHandlerError(t, recorder)
+	if envelope.Error.Code != "INVALID_REQUEST" {
+		t.Fatalf("unexpected error code: %q", envelope.Error.Code)
+	}
+	if envelope.Error.Fields["If-Match"] == "" {
+		t.Fatalf("expected If-Match field detail, got %+v", envelope.Error.Fields)
+	}
+}
+
+func TestUpdateApplicationHandlerPartialUpdatePreservesFields(t *testing.T) {
+	var received generateddb.UpdateApplicationParams
+	location := "Berlin"
+
+	applicationRepository := &applicationRepoMock{
+		getFn: func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{
+				RoleTitle: "Original role",
+				Status:    "saved",
+				Priority:  "medium",
+				Location:  &location,
+				Notes:     "old notes",
+				Tags:      []string{"one"},
+				Metadata:  []byte(`{"source":"import"}`),
+				Version:   5,
+			}, nil
+		},
+		updateFn: func(_ context.Context, params generateddb.UpdateApplicationParams) (generateddb.Application, error) {
+			received = params
+			return generateddb.Application{
+				ID:             params.ID,
+				UserID:         params.UserID,
+				RoleTitle:      params.RoleTitle,
+				Status:         params.Status,
+				Priority:       params.Priority,
+				Location:       params.Location,
+				Notes:          params.Notes,
+				Tags:           params.Tags,
+				Metadata:       params.Metadata,
+				Version:        params.Version + 1,
+				EmploymentType: params.EmploymentType,
+				WorkMode:       params.WorkMode,
+				JobUrl:         params.JobUrl,
+				Source:         params.Source,
+				ContactName:    params.ContactName,
+				ContactEmail:   params.ContactEmail,
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
+		t,
+		http.MethodPatch,
+		"/applications/{applicationID}",
+		"/applications/"+handlerTestRecordID.String(),
+		`{"notes":"new notes"}`,
+		map[string]string{"If-Match": `"5"`},
+		handler.UpdateApplication,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.RoleTitle != "Original role" || received.Status != "saved" || received.Priority != "medium" {
+		t.Fatalf("expected untouched fields to be preserved: %+v", received)
+	}
+	if received.Location == nil || *received.Location != "Berlin" {
+		t.Fatalf("expected location to be preserved, got %v", received.Location)
+	}
+	if received.Notes != "new notes" {
+		t.Fatalf("expected notes to change, got %q", received.Notes)
+	}
+	if len(received.Tags) != 1 || received.Tags[0] != "one" {
+		t.Fatalf("expected tags to be preserved, got %v", received.Tags)
+	}
+	if string(received.Metadata) != `{"source":"import"}` {
+		t.Fatalf("expected metadata to be preserved, got %s", received.Metadata)
+	}
+	if recorder.Header().Get("ETag") != `"6"` {
+		t.Fatalf("expected ETag \"6\", got %q", recorder.Header().Get("ETag"))
+	}
+}
+
+func TestUpdateApplicationHandlerClearsNullableField(t *testing.T) {
+	var received generateddb.UpdateApplicationParams
+	location := "Berlin"
+
+	applicationRepository := &applicationRepoMock{
+		getFn: func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{
+				RoleTitle: "Original role",
+				Status:    "saved",
+				Priority:  "medium",
+				Location:  &location,
+				Metadata:  []byte(`{}`),
+				Version:   1,
+			}, nil
+		},
+		updateFn: func(_ context.Context, params generateddb.UpdateApplicationParams) (generateddb.Application, error) {
+			received = params
+			return generateddb.Application{Version: params.Version + 1}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
+		t,
+		http.MethodPatch,
+		"/applications/{applicationID}",
+		"/applications/"+handlerTestRecordID.String(),
+		`{"location":null}`,
+		map[string]string{"If-Match": `"1"`},
+		handler.UpdateApplication,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if received.Location != nil {
+		t.Fatalf("expected location to be cleared, got %v", received.Location)
+	}
+	if received.RoleTitle != "Original role" {
+		t.Fatalf("expected role title to be preserved, got %q", received.RoleTitle)
+	}
+}
+
+func TestUpdateApplicationHandlerRejectsVersionInBody(t *testing.T) {
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
+		t,
+		http.MethodPatch,
+		"/applications/{applicationID}",
+		"/applications/"+handlerTestRecordID.String(),
+		`{"notes":"Updated","version":1}`,
+		map[string]string{"If-Match": `"1"`},
+		handler.UpdateApplication,
+	)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestUpdateTaskHandlerRejectsStaleVersion(t *testing.T) {
+	updateCalled := false
+
+	taskRepository := &taskRepoMock{
+		getFn: func(context.Context, generateddb.GetTaskByIDParams) (generateddb.Task, error) {
+			return generateddb.Task{
+				Title:    "Existing task",
+				Status:   "todo",
+				Priority: "low",
+				Version:  2,
+			}, nil
+		},
+		updateFn: func(context.Context, generateddb.UpdateTaskParams) (generateddb.Task, error) {
+			updateCalled = true
+			return generateddb.Task{}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(taskRepository),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequestWithHeaders(
+		t,
+		http.MethodPatch,
+		"/tasks/{taskID}",
+		"/tasks/"+handlerTestRecordID.String(),
+		`{"status":"done"}`,
+		map[string]string{"If-Match": `"1"`},
+		handler.UpdateTask,
+	)
+
+	if recorder.Code != http.StatusPreconditionFailed {
+		t.Fatalf("expected status 412, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	envelope := decodeHandlerError(t, recorder)
+	if envelope.Error.Code != "VERSION_CONFLICT" {
+		t.Fatalf("unexpected error code: %q", envelope.Error.Code)
+	}
+	if updateCalled {
+		t.Fatal("repository update should not run for a stale version")
 	}
 }
 

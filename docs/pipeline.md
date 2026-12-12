@@ -12,8 +12,9 @@ Current state after `a3a8f7d` and `1e93487`:
   manually scheduled and automatically generated reminders.
 - The API uses the shared `data`/`meta` and `error` envelopes, with request IDs
   and pagination metadata on every list response.
-- The API still uses `PUT` plus a body `version` and `409` conflicts instead of
-  the design's `PATCH` + `If-Match` and `412`.
+- Application, task, and project updates use `PATCH` with partial bodies,
+  `If-Match` preconditions, `ETag` responses, and `412 VERSION_CONFLICT`
+  responses for stale versions.
 - Not implemented yet: companies, application events/history, dashboard,
   agenda, insights, capture, import/export, CSRF, rate limiting, the
   registration switch, frontend, CLI.
@@ -89,7 +90,7 @@ Delivered:
 
 ---
 
-## Task 3 — PATCH, ETag, If-Match, and 412 conflicts
+## Task 3 — ✅ Complete: PATCH, ETag, If-Match, and 412 conflicts
 
 **Goal:** implement optimistic concurrency the way the design specifies.
 
@@ -109,6 +110,18 @@ Acceptance:
 - Successful updates return the new `ETag` and version.
 - Two-tab/two-client conflict scenarios are covered by tests.
 - `PUT` is no longer documented for these resources.
+
+Result:
+
+- Updates use `PATCH` and merge only the JSON properties that were sent;
+  explicit `null` clears nullable fields.
+- Missing `If-Match` returns `428 PRECONDITION_REQUIRED`, malformed tags return
+  `400 INVALID_REQUEST`, and stale versions return `412 VERSION_CONFLICT`.
+- Successful updates return `ETag: "<new version>"` and keep `version` in the
+  response body.
+- Handler, service, router, and OpenAPI tests cover partial merges, null
+  clearing, missing/malformed tags, stale versions, and write-scope routing.
+- Implementation notes are in `docs/task-3-patch-etag.md`.
 
 ---
 

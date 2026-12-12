@@ -77,23 +77,23 @@ type ListApplicationsInput struct {
 }
 
 type UpdateApplicationInput struct {
-	CompanyID      pgtype.UUID
-	RoleTitle      string
-	EmploymentType *string
-	WorkMode       *string
-	Location       *string
-	JobURL         *string
-	Source         *string
-	Status         string
-	Priority       string
-	DeadlineAt     pgtype.Timestamptz
-	AppliedAt      pgtype.Timestamptz
-	NextFollowUpAt pgtype.Timestamptz
-	ContactName    *string
-	ContactEmail   *string
-	Notes          string
-	Tags           []string
-	Metadata       []byte
+	CompanyID      patchField[pgtype.UUID]
+	RoleTitle      patchField[string]
+	EmploymentType patchField[string]
+	WorkMode       patchField[string]
+	Location       patchField[string]
+	JobURL         patchField[string]
+	Source         patchField[string]
+	Status         patchField[string]
+	Priority       patchField[string]
+	DeadlineAt     patchField[pgtype.Timestamptz]
+	AppliedAt      patchField[pgtype.Timestamptz]
+	NextFollowUpAt patchField[pgtype.Timestamptz]
+	ContactName    patchField[string]
+	ContactEmail   patchField[string]
+	Notes          patchField[string]
+	Tags           patchField[[]string]
+	Metadata       patchField[json.RawMessage]
 	Version        int32
 }
 
@@ -236,57 +236,77 @@ func (s *ApplicationService) Update(
 	id, userID pgtype.UUID,
 	input UpdateApplicationInput,
 ) (generateddb.Application, error) {
-	input.RoleTitle = strings.TrimSpace(input.RoleTitle)
-	input.Status = strings.TrimSpace(input.Status)
-	input.Priority = strings.TrimSpace(input.Priority)
-
-	if err := validateRequiredText("role_title", input.RoleTitle); err != nil {
-		return generateddb.Application{}, err
-	}
-	if err := validateEnum("status", input.Status, applicationStatuses...); err != nil {
-		return generateddb.Application{}, err
-	}
-	if err := validateEnum("priority", input.Priority, priorities...); err != nil {
-		return generateddb.Application{}, err
-	}
-	if err := validateOptionalEnum("work_mode", input.WorkMode, workModes...); err != nil {
-		return generateddb.Application{}, err
-	}
 	if input.Version < 1 {
 		return generateddb.Application{}, &ValidationError{Field: "version", Message: "version must be positive"}
 	}
 
-	if len(input.Metadata) == 0 {
-		input.Metadata = []byte("{}")
-	} else if !json.Valid(input.Metadata) {
+	existing, err := s.Get(ctx, id, userID)
+	if err != nil {
+		return generateddb.Application{}, err
+	}
+
+	if existing.Version != input.Version {
+		return generateddb.Application{}, ErrVersionConflict
+	}
+
+	companyID := mergeUUID(input.CompanyID, existing.CompanyID)
+	roleTitle := strings.TrimSpace(mergeString(input.RoleTitle, existing.RoleTitle))
+	employmentType := mergeOptionalString(input.EmploymentType, existing.EmploymentType)
+	workMode := mergeOptionalString(input.WorkMode, existing.WorkMode)
+	location := mergeOptionalString(input.Location, existing.Location)
+	jobURL := mergeOptionalString(input.JobURL, existing.JobUrl)
+	source := mergeOptionalString(input.Source, existing.Source)
+	status := strings.TrimSpace(mergeString(input.Status, existing.Status))
+	priority := strings.TrimSpace(mergeString(input.Priority, existing.Priority))
+	deadlineAt := mergeTimestamp(input.DeadlineAt, existing.DeadlineAt)
+	appliedAt := mergeTimestamp(input.AppliedAt, existing.AppliedAt)
+	nextFollowUpAt := mergeTimestamp(input.NextFollowUpAt, existing.NextFollowUpAt)
+	contactName := mergeOptionalString(input.ContactName, existing.ContactName)
+	contactEmail := mergeOptionalString(input.ContactEmail, existing.ContactEmail)
+	notes := mergeString(input.Notes, existing.Notes)
+	tags := mergeTags(input.Tags, existing.Tags)
+	metadata := mergeMetadata(input.Metadata, existing.Metadata)
+
+	if err := validateRequiredText("role_title", roleTitle); err != nil {
+		return generateddb.Application{}, err
+	}
+	if err := validateEnum("status", status, applicationStatuses...); err != nil {
+		return generateddb.Application{}, err
+	}
+	if err := validateEnum("priority", priority, priorities...); err != nil {
+		return generateddb.Application{}, err
+	}
+	if err := validateOptionalEnum("work_mode", workMode, workModes...); err != nil {
+		return generateddb.Application{}, err
+	}
+
+	if len(metadata) == 0 {
+		metadata = []byte("{}")
+	} else if !json.Valid(metadata) {
 		return generateddb.Application{}, fmt.Errorf(
 			"%w: metadata must contain valid JSON",
 			ErrInvalidInput,
 		)
 	}
 
-	if input.Tags == nil {
-		input.Tags = []string{}
-	}
-
 	result, err := s.applications.UpdateApplication(ctx, generateddb.UpdateApplicationParams{
-		CompanyID:            optionalUUID(input.CompanyID),
-		RoleTitle:            input.RoleTitle,
-		EmploymentType:       optionalString(input.EmploymentType),
-		WorkMode:             optionalString(input.WorkMode),
-		Location:             optionalString(input.Location),
-		JobUrl:               optionalString(input.JobURL),
-		Source:               optionalString(input.Source),
-		Status:               input.Status,
-		Priority:             input.Priority,
-		DeadlineAt:           input.DeadlineAt,
-		AppliedAt:            input.AppliedAt,
-		NextFollowUpAt:       input.NextFollowUpAt,
-		ContactName:          optionalString(input.ContactName),
-		ContactEmail:         optionalString(input.ContactEmail),
-		Notes:                input.Notes,
-		Tags:                 input.Tags,
-		Metadata:             input.Metadata,
+		CompanyID:            optionalUUID(companyID),
+		RoleTitle:            roleTitle,
+		EmploymentType:       optionalString(employmentType),
+		WorkMode:             optionalString(workMode),
+		Location:             optionalString(location),
+		JobUrl:               optionalString(jobURL),
+		Source:               optionalString(source),
+		Status:               status,
+		Priority:             priority,
+		DeadlineAt:           deadlineAt,
+		AppliedAt:            appliedAt,
+		NextFollowUpAt:       nextFollowUpAt,
+		ContactName:          optionalString(contactName),
+		ContactEmail:         optionalString(contactEmail),
+		Notes:                notes,
+		Tags:                 tags,
+		Metadata:             metadata,
 		ID:                   id,
 		UserID:               userID,
 		Version:              input.Version,

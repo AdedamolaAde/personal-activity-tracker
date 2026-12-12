@@ -108,9 +108,9 @@ func TestTaskUpdateVersionConflict(t *testing.T) {
 
 	service := NewTaskService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateTaskInput{
-		Title:    "Prepare application",
-		Status:   "todo",
-		Priority: "medium",
+		Title:    patchValue("Prepare application"),
+		Status:   patchValue("todo"),
+		Priority: patchValue("medium"),
 		Version:  1,
 	})
 
@@ -131,9 +131,9 @@ func TestTaskUpdateMissingRecord(t *testing.T) {
 
 	service := NewTaskService(repo)
 	_, err := service.Update(context.Background(), pgtype.UUID{}, pgtype.UUID{}, UpdateTaskInput{
-		Title:    "Prepare application",
-		Status:   "todo",
-		Priority: "medium",
+		Title:    patchValue("Prepare application"),
+		Status:   patchValue("todo"),
+		Priority: patchValue("medium"),
 		Version:  1,
 	})
 

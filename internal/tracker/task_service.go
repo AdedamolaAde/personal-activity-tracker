@@ -59,15 +59,15 @@ type ListTasksInput struct {
 }
 
 type UpdateTaskInput struct {
-	ProjectID     pgtype.UUID
-	ApplicationID pgtype.UUID
-	Title         string
-	Description   string
-	Status        string
-	Priority      string
-	DueAt         pgtype.Timestamptz
-	StartedAt     pgtype.Timestamptz
-	CompletedAt   pgtype.Timestamptz
+	ProjectID     patchField[pgtype.UUID]
+	ApplicationID patchField[pgtype.UUID]
+	Title         patchField[string]
+	Description   patchField[string]
+	Status        patchField[string]
+	Priority      patchField[string]
+	DueAt         patchField[pgtype.Timestamptz]
+	StartedAt     patchField[pgtype.Timestamptz]
+	CompletedAt   patchField[pgtype.Timestamptz]
 	Version       int32
 }
 
@@ -196,33 +196,49 @@ func (s *TaskService) Update(
 	id, userID pgtype.UUID,
 	input UpdateTaskInput,
 ) (generateddb.Task, error) {
-	input.Title = strings.TrimSpace(input.Title)
-	input.Status = strings.TrimSpace(input.Status)
-	input.Priority = strings.TrimSpace(input.Priority)
-
-	if err := validateRequiredText("title", input.Title); err != nil {
-		return generateddb.Task{}, err
-	}
-	if err := validateEnum("status", input.Status, taskStatuses...); err != nil {
-		return generateddb.Task{}, err
-	}
-	if err := validateEnum("priority", input.Priority, priorities...); err != nil {
-		return generateddb.Task{}, err
-	}
 	if input.Version < 1 {
 		return generateddb.Task{}, &ValidationError{Field: "version", Message: "version must be positive"}
 	}
 
+	existing, err := s.Get(ctx, id, userID)
+	if err != nil {
+		return generateddb.Task{}, err
+	}
+
+	if existing.Version != input.Version {
+		return generateddb.Task{}, ErrVersionConflict
+	}
+
+	projectID := mergeUUID(input.ProjectID, existing.ProjectID)
+	applicationID := mergeUUID(input.ApplicationID, existing.ApplicationID)
+	title := strings.TrimSpace(mergeString(input.Title, existing.Title))
+	description := mergeString(input.Description, existing.Description)
+	status := strings.TrimSpace(mergeString(input.Status, existing.Status))
+	priority := strings.TrimSpace(mergeString(input.Priority, existing.Priority))
+	dueAt := mergeTimestamp(input.DueAt, existing.DueAt)
+	startedAt := mergeTimestamp(input.StartedAt, existing.StartedAt)
+	completedAt := mergeTimestamp(input.CompletedAt, existing.CompletedAt)
+
+	if err := validateRequiredText("title", title); err != nil {
+		return generateddb.Task{}, err
+	}
+	if err := validateEnum("status", status, taskStatuses...); err != nil {
+		return generateddb.Task{}, err
+	}
+	if err := validateEnum("priority", priority, priorities...); err != nil {
+		return generateddb.Task{}, err
+	}
+
 	result, err := s.tasks.UpdateTask(ctx, generateddb.UpdateTaskParams{
-		ProjectID:            optionalUUID(input.ProjectID),
-		ApplicationID:        optionalUUID(input.ApplicationID),
-		Title:                input.Title,
-		Description:          input.Description,
-		Status:               input.Status,
-		Priority:             input.Priority,
-		DueAt:                input.DueAt,
-		StartedAt:            input.StartedAt,
-		CompletedAt:          input.CompletedAt,
+		ProjectID:            optionalUUID(projectID),
+		ApplicationID:        optionalUUID(applicationID),
+		Title:                title,
+		Description:          description,
+		Status:               status,
+		Priority:             priority,
+		DueAt:                dueAt,
+		StartedAt:            startedAt,
+		CompletedAt:          completedAt,
 		ID:                   id,
 		UserID:               userID,
 		Version:              input.Version,
