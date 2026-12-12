@@ -6,6 +6,7 @@ type ServiceOption func(*serviceOptions)
 // serviceOptions holds cross-cutting configuration shared by services.
 type serviceOptions struct {
 	emailDeliveryEnabled bool
+	companies            CompanyLookup
 }
 
 // WithEmailDeliveryEnabled allows reminders to use the email channel. Email
@@ -13,6 +14,14 @@ type serviceOptions struct {
 func WithEmailDeliveryEnabled(enabled bool) ServiceOption {
 	return func(options *serviceOptions) {
 		options.emailDeliveryEnabled = enabled
+	}
+}
+
+// WithCompanyLookup lets services confirm that a referenced company belongs to
+// the authenticated user before writing a related record.
+func WithCompanyLookup(lookup CompanyLookup) ServiceOption {
+	return func(options *serviceOptions) {
+		options.companies = lookup
 	}
 }
 

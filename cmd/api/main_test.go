@@ -55,6 +55,11 @@ var (
 		Bytes: [16]byte{8},
 		Valid: true,
 	}
+
+	integrationCompanyID = pgtype.UUID{
+		Bytes: [16]byte{9},
+		Valid: true,
+	}
 )
 
 const (
@@ -428,6 +433,124 @@ func (r *integrationTaskRepository) ArchiveTask(
 	return 1, nil
 }
 
+type integrationCompanyRepository struct {
+	listCalled   bool
+	listUserID   pgtype.UUID
+	createCalled bool
+	createUserID pgtype.UUID
+
+	getCalled bool
+	getID     pgtype.UUID
+	getUserID pgtype.UUID
+
+	updateCalled  bool
+	updateID      pgtype.UUID
+	updateUserID  pgtype.UUID
+	updateVersion int32
+
+	archiveCalled bool
+	archiveID     pgtype.UUID
+	archiveUserID pgtype.UUID
+}
+
+func (r *integrationCompanyRepository) CreateCompany(
+	_ context.Context,
+	arg generateddb.CreateCompanyParams,
+) (generateddb.Company, error) {
+	r.createCalled = true
+	r.createUserID = arg.UserID
+
+	watchStatus := "watching"
+	if arg.WatchStatus != nil {
+		watchStatus = *arg.WatchStatus
+	}
+
+	return generateddb.Company{
+		ID:          integrationCompanyID,
+		UserID:      arg.UserID,
+		Name:        arg.Name,
+		WebsiteUrl:  arg.WebsiteUrl,
+		CareersUrl:  arg.CareersUrl,
+		LinkedinUrl: arg.LinkedinUrl,
+		Industry:    arg.Industry,
+		Location:    arg.Location,
+		Tags:        []string{},
+		WatchStatus: watchStatus,
+		Version:     1,
+	}, nil
+}
+
+func (r *integrationCompanyRepository) GetCompanyByID(
+	_ context.Context,
+	arg generateddb.GetCompanyByIDParams,
+) (generateddb.Company, error) {
+	r.getCalled = true
+	r.getID = arg.ID
+	r.getUserID = arg.UserID
+
+	return generateddb.Company{
+		ID:          arg.ID,
+		UserID:      arg.UserID,
+		Name:        "Integration company",
+		Tags:        []string{},
+		WatchStatus: "watching",
+		Version:     1,
+	}, nil
+}
+
+func (r *integrationCompanyRepository) ListCompanies(
+	_ context.Context,
+	arg generateddb.ListCompaniesParams,
+) ([]generateddb.Company, error) {
+	r.listCalled = true
+	r.listUserID = arg.UserID
+
+	return []generateddb.Company{}, nil
+}
+
+func (r *integrationCompanyRepository) CountCompanies(
+	_ context.Context,
+	_ generateddb.CountCompaniesParams,
+) (int64, error) {
+	return 0, nil
+}
+
+func (r *integrationCompanyRepository) UpdateCompany(
+	_ context.Context,
+	arg generateddb.UpdateCompanyParams,
+) (generateddb.Company, error) {
+	r.updateCalled = true
+	r.updateID = arg.ID
+	r.updateUserID = arg.UserID
+	r.updateVersion = arg.Version
+
+	return generateddb.Company{
+		ID:          arg.ID,
+		UserID:      arg.UserID,
+		Name:        arg.Name,
+		WebsiteUrl:  arg.WebsiteUrl,
+		CareersUrl:  arg.CareersUrl,
+		LinkedinUrl: arg.LinkedinUrl,
+		Industry:    arg.Industry,
+		Location:    arg.Location,
+		Notes:       arg.Notes,
+		Tags:        arg.Tags,
+		WatchStatus: arg.WatchStatus,
+		Version:     arg.Version + 1,
+	}, nil
+}
+
+func (r *integrationCompanyRepository) ArchiveCompany(
+	_ context.Context,
+	arg generateddb.ArchiveCompanyParams,
+) (int64, error) {
+	r.archiveCalled = true
+	r.archiveID = arg.ID
+	r.archiveUserID = arg.UserID
+
+	return 1, nil
+}
+
 type integrationReminderRepository struct {
 	listCalled     bool
 	listUserID     pgtype.UUID
@@ -715,6 +838,7 @@ type integrationTestEnvironment struct {
 	activityRepo    *integrationActivityRepository
 	reminderRepo    *integrationReminderRepository
 	projectRepo     *integrationProjectRepository
+	companyRepo     *integrationCompanyRepository
 }
 
 func newIntegrationTestEnvironment(
@@ -726,6 +850,10 @@ func newIntegrationTestEnvironment(
 	projectRepo := &integrationProjectRepository{}
 	projectService := tracker.NewProjectService(projectRepo)
 	projectHandler := tracker.NewProjectHandler(projectService)
+
+	companyRepo := &integrationCompanyRepository{}
+	companyService := tracker.NewCompanyService(companyRepo)
+	companyHandler := tracker.NewCompanyHandler(companyService)
 
 	sessionRepo := &integrationSessionRepository{
 		expectedHash: auth.HashSessionToken(integrationSessionToken),
@@ -789,6 +917,7 @@ func newIntegrationTestEnvironment(
 		trackerHandler,
 		reminderHandler,
 		projectHandler,
+		companyHandler,
 	)
 
 	return &integrationTestEnvironment{
@@ -800,6 +929,7 @@ func newIntegrationTestEnvironment(
 		activityRepo:    activityRepo,
 		reminderRepo:    reminderRepo,
 		projectRepo:     projectRepo,
+		companyRepo:     companyRepo,
 	}
 }
 
@@ -2286,5 +2416,318 @@ func TestRouterProjectsWriteAcceptsWriteScope(t *testing.T) {
 
 	if env.projectRepo.createUserID != integrationUserID {
 		t.Fatal("expected authenticated user ID to reach project repository")
+	}
+}
+
+func TestRouterCompaniesRequiresAuthentication(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"companies:read"})
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/companies",
+		"",
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusUnauthorized,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.companyRepo.listCalled {
+		t.Fatal("company repository should not be called")
+	}
+}
+
+func TestRouterCompaniesAcceptsValidSession(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, nil)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/companies",
+		integrationSessionToken,
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.companyRepo.listCalled {
+		t.Fatal("expected company repository to be called")
+	}
+
+	if env.companyRepo.listUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach company repository")
+	}
+}
+
+func TestRouterCompaniesAcceptsScopedAccessToken(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"companies:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/companies",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.companyRepo.listCalled {
+		t.Fatal("expected company repository to be called")
+	}
+
+	if env.companyRepo.listUserID != integrationUserID {
+		t.Fatal("expected access-token user ID to reach company repository")
+	}
+}
+
+func TestRouterCompaniesRejectsInsufficientAccessTokenScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"companies:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/companies",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.companyRepo.listCalled {
+		t.Fatal("company repository should not be called without read scope")
+	}
+}
+
+func TestRouterGetCompanyAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"companies:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/companies/"+integrationCompanyID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.companyRepo.getCalled {
+		t.Fatal("expected company repository to be called")
+	}
+
+	if env.companyRepo.getID != integrationCompanyID {
+		t.Fatal("expected company ID to reach repository")
+	}
+
+	if env.companyRepo.getUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+}
+
+func TestRouterCompaniesWriteRequiresWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"companies:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/companies",
+		"",
+		integrationAccessToken,
+		`{"name":"Integration company"}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.companyRepo.createCalled {
+		t.Fatal("company repository should not be called without write scope")
+	}
+}
+
+func TestRouterCompaniesWriteAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"companies:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/companies",
+		"",
+		integrationAccessToken,
+		`{"name":"Integration company","watch_status":"interested"}`,
+	)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusCreated,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.companyRepo.createCalled {
+		t.Fatal("expected company repository to be called")
+	}
+
+	if env.companyRepo.createUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach company repository")
+	}
+}
+
+func TestRouterUpdateCompanyAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"companies:write"},
+	)
+
+	response := performIntegrationRequestWithHeaders(
+		env.router,
+		http.MethodPatch,
+		"/api/v1/companies/"+integrationCompanyID.String(),
+		"",
+		integrationAccessToken,
+		`{"watch_status":"interested"}`,
+		map[string]string{"If-Match": `"1"`},
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.companyRepo.updateCalled {
+		t.Fatal("expected company repository to be updated")
+	}
+
+	if env.companyRepo.updateVersion != 1 {
+		t.Fatalf("expected version 1 to reach repository, got %d", env.companyRepo.updateVersion)
+	}
+}
+
+func TestRouterUpdateCompanyRequiresIfMatch(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"companies:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPatch,
+		"/api/v1/companies/"+integrationCompanyID.String(),
+		"",
+		integrationAccessToken,
+		`{"watch_status":"interested"}`,
+	)
+
+	if response.Code != http.StatusPreconditionRequired {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusPreconditionRequired,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.companyRepo.updateCalled {
+		t.Fatal("company should not be updated without If-Match")
+	}
+}
+
+func TestRouterArchiveCompanyAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"companies:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodDelete,
+		"/api/v1/companies/"+integrationCompanyID.String(),
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusNoContent,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.companyRepo.archiveCalled {
+		t.Fatal("expected company repository to be archived")
+	}
+
+	if env.companyRepo.archiveID != integrationCompanyID || env.companyRepo.archiveUserID != integrationUserID {
+		t.Fatal("expected company ID and authenticated user ID to reach repository")
 	}
 }

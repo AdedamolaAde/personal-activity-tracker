@@ -1406,3 +1406,46 @@ func TestCreateApplicationHandlerConflict(t *testing.T) {
 		t.Fatalf("expected status 409, got %d: %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestCreateApplicationHandlerRejectsForeignCompany(t *testing.T) {
+	createCalled := false
+
+	applicationRepository := &applicationRepoMock{
+		createFn: func(context.Context, generateddb.CreateApplicationParams) (generateddb.Application, error) {
+			createCalled = true
+			return generateddb.Application{}, nil
+		},
+	}
+	companyRepository := &companyRepoMock{
+		getFn: func(context.Context, generateddb.GetCompanyByIDParams) (generateddb.Company, error) {
+			return generateddb.Company{}, pgx.ErrNoRows
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(applicationRepository, WithCompanyLookup(companyRepository)),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/applications",
+		"/applications",
+		`{"role_title":"Backend Engineer","company_id":"`+handlerTestRecordID.String()+`"}`,
+		handler.CreateApplication,
+	)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("expected status 404, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	envelope := decodeHandlerError(t, recorder)
+	if envelope.Error.Code != "NOT_FOUND" {
+		t.Fatalf("unexpected error code: %q", envelope.Error.Code)
+	}
+	if createCalled {
+		t.Fatal("application repository should not be called for a foreign company")
+	}
+}

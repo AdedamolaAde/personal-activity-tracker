@@ -239,3 +239,104 @@ func TestApplicationArchiveNotFound(t *testing.T) {
 func stringPtr(value string) *string {
 	return &value
 }
+
+func TestApplicationCreateRejectsCompanyOwnedByAnotherUser(t *testing.T) {
+	createCalled := false
+	applicationRepo := &applicationRepoMock{
+		createFn: func(context.Context, generateddb.CreateApplicationParams) (generateddb.Application, error) {
+			createCalled = true
+			return generateddb.Application{}, nil
+		},
+	}
+	companyID := pgtype.UUID{Bytes: [16]byte{9}, Valid: true}
+	companyRepo := &companyRepoMock{
+		getFn: func(context.Context, generateddb.GetCompanyByIDParams) (generateddb.Company, error) {
+			return generateddb.Company{}, pgx.ErrNoRows
+		},
+	}
+
+	service := NewApplicationService(applicationRepo, WithCompanyLookup(companyRepo))
+	_, err := service.Create(context.Background(), pgtype.UUID{Valid: true}, CreateApplicationInput{
+		RoleTitle: "Backend Engineer",
+		CompanyID: companyID,
+	})
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for a foreign company, got %v", err)
+	}
+	if createCalled {
+		t.Fatal("application repository should not be called for a foreign company")
+	}
+}
+
+func TestApplicationCreateAcceptsOwnedCompany(t *testing.T) {
+	var received generateddb.CreateApplicationParams
+	companyID := pgtype.UUID{Bytes: [16]byte{9}, Valid: true}
+
+	applicationRepo := &applicationRepoMock{
+		createFn: func(_ context.Context, p generateddb.CreateApplicationParams) (generateddb.Application, error) {
+			received = p
+			return generateddb.Application{RoleTitle: p.RoleTitle}, nil
+		},
+	}
+	companyRepo := &companyRepoMock{
+		getFn: func(_ context.Context, p generateddb.GetCompanyByIDParams) (generateddb.Company, error) {
+			return generateddb.Company{ID: p.ID, UserID: p.UserID}, nil
+		},
+	}
+
+	service := NewApplicationService(applicationRepo, WithCompanyLookup(companyRepo))
+	_, err := service.Create(context.Background(), pgtype.UUID{Valid: true}, CreateApplicationInput{
+		RoleTitle: "Backend Engineer",
+		CompanyID: companyID,
+	})
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if received.CompanyID != companyID {
+		t.Fatalf("expected company ID %v to reach repository, got %v", companyID, received.CompanyID)
+	}
+}
+
+func TestApplicationUpdateRejectsCompanyOwnedByAnotherUser(t *testing.T) {
+	updateCalled := false
+	applicationID := pgtype.UUID{Bytes: [16]byte{4}, Valid: true}
+	companyID := pgtype.UUID{Bytes: [16]byte{9}, Valid: true}
+
+	applicationRepo := &applicationRepoMock{
+		getFn: func(_ context.Context, p generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{
+				ID:        p.ID,
+				UserID:    p.UserID,
+				RoleTitle: "Backend Engineer",
+				Status:    "saved",
+				Priority:  "medium",
+				Metadata:  []byte(`{}`),
+				Tags:      []string{},
+				Version:   1,
+			}, nil
+		},
+		updateFn: func(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error) {
+			updateCalled = true
+			return generateddb.Application{}, nil
+		},
+	}
+	companyRepo := &companyRepoMock{
+		getFn: func(context.Context, generateddb.GetCompanyByIDParams) (generateddb.Company, error) {
+			return generateddb.Company{}, pgx.ErrNoRows
+		},
+	}
+
+	service := NewApplicationService(applicationRepo, WithCompanyLookup(companyRepo))
+	_, err := service.Update(context.Background(), applicationID, pgtype.UUID{Valid: true}, UpdateApplicationInput{
+		CompanyID: patchValue(companyID),
+		Version:   1,
+	})
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for a foreign company, got %v", err)
+	}
+	if updateCalled {
+		t.Fatal("application repository should not be updated with a foreign company")
+	}
+}

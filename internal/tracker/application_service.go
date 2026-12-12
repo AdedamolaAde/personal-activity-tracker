@@ -30,8 +30,15 @@ type ApplicationRepository interface {
 	ArchiveApplication(context.Context, generateddb.ArchiveApplicationParams) (int64, error)
 }
 
+// CompanyLookup resolves a company scoped to an owner. It lets related
+// services reject company IDs that belong to another user before writing.
+type CompanyLookup interface {
+	GetCompanyByID(context.Context, generateddb.GetCompanyByIDParams) (generateddb.Company, error)
+}
+
 type ApplicationService struct {
 	applications         ApplicationRepository
+	companies            CompanyLookup
 	emailDeliveryEnabled bool
 }
 
@@ -39,9 +46,12 @@ func NewApplicationService(
 	repo ApplicationRepository,
 	options ...ServiceOption,
 ) *ApplicationService {
+	config := newServiceOptions(options)
+
 	return &ApplicationService{
 		applications:         repo,
-		emailDeliveryEnabled: newServiceOptions(options).emailDeliveryEnabled,
+		companies:            config.companies,
+		emailDeliveryEnabled: config.emailDeliveryEnabled,
 	}
 }
 
@@ -115,6 +125,10 @@ func (s *ApplicationService) Create(
 		return generateddb.Application{}, err
 	}
 	if err := validateOptionalEnum("priority", input.Priority, priorities...); err != nil {
+		return generateddb.Application{}, err
+	}
+
+	if err := s.validateCompanyOwnership(ctx, userID, input.CompanyID); err != nil {
 		return generateddb.Application{}, err
 	}
 
@@ -289,6 +303,12 @@ func (s *ApplicationService) Update(
 		)
 	}
 
+	if input.CompanyID.Present {
+		if err := s.validateCompanyOwnership(ctx, userID, companyID); err != nil {
+			return generateddb.Application{}, err
+		}
+	}
+
 	result, err := s.applications.UpdateApplication(ctx, generateddb.UpdateApplicationParams{
 		CompanyID:            optionalUUID(companyID),
 		RoleTitle:            roleTitle,
@@ -340,6 +360,32 @@ func (s *ApplicationService) Update(
 	}
 
 	return result, nil
+}
+
+// validateCompanyOwnership returns ErrNotFound when the company is missing,
+// archived, or owned by another user. Composite foreign keys enforce the same
+// rule at the database layer, but checking first keeps the API response
+// deterministic (404 rather than a constraint error).
+func (s *ApplicationService) validateCompanyOwnership(
+	ctx context.Context,
+	userID, companyID pgtype.UUID,
+) error {
+	if s.companies == nil || !companyID.Valid {
+		return nil
+	}
+
+	_, err := s.companies.GetCompanyByID(ctx, generateddb.GetCompanyByIDParams{
+		ID:     companyID,
+		UserID: userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: company does not exist", ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("validate company ownership: %w", err)
+	}
+
+	return nil
 }
 
 func (s *ApplicationService) Archive(

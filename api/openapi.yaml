@@ -26,6 +26,8 @@ tags:
     description: Planned work items
   - name: Projects
     description: Personal projects and their delivery metadata
+  - name: Companies
+    description: Companies to watch and link to job applications
   - name: Activities
     description: Completed or logged work history
   - name: Reminders
@@ -231,6 +233,8 @@ components:
         - tasks:write
         - projects:read
         - projects:write
+        - companies:read
+        - companies:write
         - activities:read
         - activities:write
         - reminders:read
@@ -948,6 +952,146 @@ components:
           format: date-time
           nullable: true
 
+    CompanyWatchStatus:
+      type: string
+      enum:
+        - watching
+        - interested
+        - not_interested
+        - archived
+
+    CreateCompanyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+        website_url:
+          type: string
+          nullable: true
+        careers_url:
+          type: string
+          nullable: true
+        linkedin_url:
+          type: string
+          nullable: true
+        industry:
+          type: string
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+        watch_status:
+          allOf:
+            - $ref: "#/components/schemas/CompanyWatchStatus"
+          nullable: true
+
+    UpdateCompanyRequest:
+      type: object
+      additionalProperties: false
+      description: >
+        Partial company update. Omit a property to leave it unchanged. Send
+        `null` to clear a nullable property.
+      properties:
+        name:
+          type: string
+          minLength: 1
+        website_url:
+          type: string
+          nullable: true
+        careers_url:
+          type: string
+          nullable: true
+        linkedin_url:
+          type: string
+          nullable: true
+        industry:
+          type: string
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        notes:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        watch_status:
+          $ref: "#/components/schemas/CompanyWatchStatus"
+
+    Company:
+      type: object
+      required:
+        - id
+        - name
+        - website_url
+        - careers_url
+        - linkedin_url
+        - industry
+        - location
+        - notes
+        - tags
+        - watch_status
+        - version
+        - created_at
+        - updated_at
+        - archived_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        website_url:
+          type: string
+          nullable: true
+        careers_url:
+          type: string
+          nullable: true
+        linkedin_url:
+          type: string
+          nullable: true
+        industry:
+          type: string
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        notes:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        watch_status:
+          $ref: "#/components/schemas/CompanyWatchStatus"
+        version:
+          type: integer
+          format: int32
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        archived_at:
+          type: string
+          format: date-time
+          nullable: true
+
     ActivityType:
       type: string
       enum:
@@ -1260,6 +1404,17 @@ components:
         meta:
           $ref: "#/components/schemas/Meta"
 
+    CompanyResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/Company"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
     ReminderResponse:
       type: object
       required:
@@ -1294,6 +1449,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AccessToken"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+
+    CompanyListResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Company"
         meta:
           $ref: "#/components/schemas/ListMeta"
 
@@ -2414,6 +2582,190 @@ paths:
       responses:
         "204":
           description: Project archived.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/companies:
+    get:
+      tags: [Companies]
+      summary: List active companies (`companies:read` for Bearer tokens)
+      description: >
+        Returns non-archived companies ordered by name. `search` matches the
+        company name, `watch_status` filters the watch state, and `tag` matches
+        one tag exactly.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: watch_status
+          in: query
+          schema:
+            $ref: "#/components/schemas/CompanyWatchStatus"
+        - name: tag
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: Matching non-archived companies. `meta` includes page, page_size, and total.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompanyListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Companies]
+      summary: Create a company (`companies:write` for Bearer tokens)
+      description: >
+        Creates a company. `watch_status` defaults to `watching`, `notes`
+        defaults to an empty string, and `tags` defaults to an empty array.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCompanyRequest"
+      responses:
+        "201":
+          description: Company created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompanyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/companies/{companyID}:
+    get:
+      tags: [Companies]
+      summary: Get a company by ID (`companies:read` for Bearer tokens)
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: companyID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Company details.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompanyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Companies]
+      summary: Partially update a company (`companies:write` for Bearer tokens)
+      description: >
+        Partially updates only the provided fields and increments `version`.
+        Requires a strong `If-Match` entity tag; a stale tag returns 412 and a
+        missing tag returns 428.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: companyID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/IfMatchParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCompanyRequest"
+      responses:
+        "200":
+          description: Company updated.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompanyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Companies]
+      summary: Archive a company (`companies:write` for Bearer tokens)
+      description: >
+        Archives the company, sets `watch_status` to `archived`, and hides it
+        from reads.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: companyID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Company archived.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

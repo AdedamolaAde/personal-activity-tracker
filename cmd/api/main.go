@@ -77,6 +77,7 @@ func main() {
 	applicationService := tracker.NewApplicationService(
 		store,
 		tracker.WithEmailDeliveryEnabled(emailDeliveryEnabled),
+		tracker.WithCompanyLookup(store),
 	)
 	taskService := tracker.NewTaskService(
 		store,
@@ -87,6 +88,9 @@ func main() {
 
 	projectService := tracker.NewProjectService(store)
 	projectHandler := tracker.NewProjectHandler(projectService)
+
+	companyService := tracker.NewCompanyService(store)
+	companyHandler := tracker.NewCompanyHandler(companyService)
 
 	reminderService := tracker.NewReminderService(
 		store,
@@ -102,6 +106,7 @@ func main() {
 		trackerHandler,
 		reminderHandler,
 		projectHandler,
+		companyHandler,
 	)
 
 	server := &http.Server{

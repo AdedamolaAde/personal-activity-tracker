@@ -5,9 +5,11 @@ Baseline: 11 December 2026.
 Current state after `a3a8f7d` and `1e93487`:
 
 - Implemented: auth/sessions/tokens, profile settings, applications, tasks,
-  activities, reminders, projects, observability.
-- Projects are documented in OpenAPI and covered by handler, router, and
-  PostgreSQL integration tests.
+  activities, reminders, projects, companies, observability.
+- Projects and companies are documented in OpenAPI and covered by handler,
+  router, and PostgreSQL integration tests.
+- Applications validate that a linked `company_id` belongs to the authenticated
+  user; cross-tenant IDs return `404`.
 - `EMAIL_DELIVERY_ENABLED` (default `false`) gates the email channel for both
   manually scheduled and automatically generated reminders.
 - The API uses the shared `data`/`meta` and `error` envelopes, with request IDs
@@ -15,9 +17,9 @@ Current state after `a3a8f7d` and `1e93487`:
 - Application, task, and project updates use `PATCH` with partial bodies,
   `If-Match` preconditions, `ETag` responses, and `412 VERSION_CONFLICT`
   responses for stale versions.
-- Not implemented yet: companies, application events/history, dashboard,
-  agenda, insights, capture, import/export, CSRF, rate limiting, the
-  registration switch, frontend, CLI.
+- Not implemented yet: application events/history, dashboard, agenda, insights,
+  capture, import/export, CSRF, rate limiting, the registration switch,
+  frontend, CLI.
 
 Each task below is independently shippable. Complete them in order.
 
@@ -125,10 +127,24 @@ Result:
 
 ---
 
-## Task 4 — Companies CRUD and application company linkage
+## Task 4 — ✅ Complete: Companies CRUD and application company linkage
 
 **Goal:** add the last missing core record and make `applications.company_id`
 usable.
+
+Status:
+
+- `sql/queries/companies.sql` and sqlc-generated methods cover create, get,
+  list, count, update, and archive.
+- `GET`/`POST /api/v1/companies` and
+  `GET`/`PATCH`/`DELETE /api/v1/companies/{companyID}` are wired with
+  `companies:read` / `companies:write` scopes.
+- Name search, watch-status and tag filters, pagination, optimistic versioning,
+  and archive are implemented.
+- Applications validate `company_id` ownership and return `404` for foreign IDs.
+- OpenAPI, unit/handler/router tests, and PostgreSQL integration tests cover the
+  module.
+- Implementation notes are in `docs/task-4-companies.md`.
 
 Scope:
 

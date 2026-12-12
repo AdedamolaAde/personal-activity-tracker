@@ -19,6 +19,7 @@ func newRouter(
 	trackerHandler *tracker.Handler,
 	reminderHandler *tracker.ReminderHandler,
 	projectHandler *tracker.ProjectHandler,
+	companyHandler *tracker.CompanyHandler,
 ) http.Handler {
 	logger := api.logger
 	if logger == nil {
@@ -162,6 +163,27 @@ func newRouter(
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("activities:write", next)
 		}).Post("/api/v1/activities", trackerHandler.CreateActivity)
+
+		// Companies.
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("companies:read", next)
+		}).Get("/api/v1/companies", companyHandler.ListCompanies)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("companies:read", next)
+		}).Get("/api/v1/companies/{companyID}", companyHandler.GetCompany)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("companies:write", next)
+		}).Post("/api/v1/companies", companyHandler.CreateCompany)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("companies:write", next)
+		}).Patch("/api/v1/companies/{companyID}", companyHandler.UpdateCompany)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("companies:write", next)
+		}).Delete("/api/v1/companies/{companyID}", companyHandler.ArchiveCompany)
 
 		// Projects.
 		r.With(func(next http.Handler) http.Handler {

@@ -196,6 +196,8 @@ func (s *AccessTokenService) Revoke(
 var allowedAccessTokenScopes = map[string]struct{}{
 	"projects:read":      {},
 	"projects:write":     {},
+	"companies:read":     {},
+	"companies:write":    {},
 	"profile:read":       {},
 	"profile:write":      {},
 	"applications:read":  {},

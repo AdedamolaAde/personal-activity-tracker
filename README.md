@@ -1,7 +1,7 @@
 # Personal Activity & Application Tracker
 
-A Go API for tracking job applications, projects, tasks, activities, and
-reminders.
+A Go API for tracking job applications, companies, projects, tasks, activities,
+and reminders.
 
 ## Configuration
 
