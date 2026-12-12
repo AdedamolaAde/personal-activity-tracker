@@ -658,6 +658,92 @@ components:
           format: date-time
           nullable: true
 
+    ApplicationEventType:
+      type: string
+      enum:
+        - created
+        - status_changed
+        - note_added
+        - follow_up
+        - interview
+        - assessment
+        - other
+
+    ManualApplicationEventType:
+      type: string
+      description: Event types that clients may append manually.
+      enum:
+        - note_added
+        - follow_up
+        - interview
+        - assessment
+        - other
+
+    ApplicationEvent:
+      type: object
+      required:
+        - id
+        - event_type
+        - from_status
+        - to_status
+        - description
+        - occurred_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        event_type:
+          $ref: "#/components/schemas/ApplicationEventType"
+        from_status:
+          allOf:
+            - $ref: "#/components/schemas/ApplicationStatus"
+          nullable: true
+        to_status:
+          allOf:
+            - $ref: "#/components/schemas/ApplicationStatus"
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        occurred_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    CreateApplicationEventRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - event_type
+        - description
+      properties:
+        event_type:
+          $ref: "#/components/schemas/ManualApplicationEventType"
+        description:
+          type: string
+          minLength: 1
+        occurred_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    ApplicationDetail:
+      allOf:
+        - $ref: "#/components/schemas/Application"
+        - type: object
+          required:
+            - events
+          properties:
+            events:
+              type: array
+              items:
+                $ref: "#/components/schemas/ApplicationEvent"
+
     TaskStatus:
       type: string
       enum:
@@ -1371,6 +1457,28 @@ components:
         meta:
           $ref: "#/components/schemas/Meta"
 
+    ApplicationDetailResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/ApplicationDetail"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    ApplicationEventResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/ApplicationEvent"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
     TaskResponse:
       type: object
       required:
@@ -2019,11 +2127,11 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Application details.
+          description: Application details with its chronological event history.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ApplicationResponse"
+                $ref: "#/components/schemas/ApplicationDetailResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2100,6 +2208,48 @@ paths:
       responses:
         "204":
           description: Application archived.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/applications/{applicationID}/events:
+    post:
+      tags: [Applications]
+      summary: Append a manual application event (`applications:write` for Bearer tokens)
+      description: >
+        Records a manual timeline event for the application. Generated events
+        (`created` and `status_changed`) cannot be added through this endpoint.
+        A foreign or missing application returns 404.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: applicationID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateApplicationEventRequest"
+      responses:
+        "201":
+          description: Event created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplicationEventResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

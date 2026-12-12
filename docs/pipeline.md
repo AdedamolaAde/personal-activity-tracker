@@ -17,9 +17,10 @@ Current state after `a3a8f7d` and `1e93487`:
 - Application, task, and project updates use `PATCH` with partial bodies,
   `If-Match` preconditions, `ETag` responses, and `412 VERSION_CONFLICT`
   responses for stale versions.
-- Not implemented yet: application events/history, dashboard, agenda, insights,
-  capture, import/export, CSRF, rate limiting, the registration switch,
-  frontend, CLI.
+- Application detail includes the full event timeline, and manual timeline
+  events can be appended with `POST /api/v1/applications/{applicationID}/events`.
+- Not implemented yet: dashboard, agenda, insights, capture, import/export,
+  CSRF, rate limiting, the registration switch, frontend, CLI.
 
 Each task below is independently shippable. Complete them in order.
 
@@ -165,9 +166,24 @@ Acceptance:
 
 ---
 
-## Task 5 — Application timeline and events
+## Task 5 — ✅ Complete: Application timeline and events
 
 **Goal:** expose the history that application writes already record.
+
+Status:
+
+- `sql/queries/application_events.sql` lists events chronologically and inserts
+  manual events with an ownership check.
+- `GET /api/v1/applications/{applicationID}` now returns the application with
+  its `events` timeline, including generated `created` and `status_changed`
+  events.
+- `POST /api/v1/applications/{applicationID}/events` accepts `note_added`,
+  `follow_up`, `interview`, `assessment`, and `other`.
+- Event type and description are validated. Foreign, missing, or archived
+  applications return `404`.
+- OpenAPI, service/handler/router tests, and PostgreSQL integration tests cover
+  ordering, tenant isolation, and generated history.
+- Implementation notes are in `docs/task-5-application-events.md`.
 
 Scope:
 

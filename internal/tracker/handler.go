@@ -369,6 +369,39 @@ type applicationResponse struct {
 	ArchivedAt     *time.Time      `json:"archived_at"`
 }
 
+type applicationEventResponse struct {
+	ID          string     `json:"id"`
+	EventType   string     `json:"event_type"`
+	FromStatus  *string    `json:"from_status"`
+	ToStatus    *string    `json:"to_status"`
+	Description *string    `json:"description"`
+	OccurredAt  *time.Time `json:"occurred_at"`
+	CreatedAt   *time.Time `json:"created_at"`
+}
+
+type applicationDetailResponse struct {
+	applicationResponse
+	Events []applicationEventResponse `json:"events"`
+}
+
+type createApplicationEventRequest struct {
+	EventType   string     `json:"event_type"`
+	Description *string    `json:"description"`
+	OccurredAt  *time.Time `json:"occurred_at"`
+}
+
+func applicationEventDTO(value generateddb.ApplicationEvent) applicationEventResponse {
+	return applicationEventResponse{
+		ID:          uuidString(value.ID),
+		EventType:   value.EventType,
+		FromStatus:  value.FromStatus,
+		ToStatus:    value.ToStatus,
+		Description: value.Description,
+		OccurredAt:  nullableTime(value.OccurredAt),
+		CreatedAt:   nullableTime(value.CreatedAt),
+	}
+}
+
 func applicationDTO(value generateddb.Application) applicationResponse {
 	metadata := json.RawMessage(value.Metadata)
 	if len(metadata) == 0 {
@@ -549,14 +582,63 @@ func (h *Handler) getApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.applications.Get(r.Context(), id, userID)
+	result, events, err := h.applications.GetDetail(r.Context(), id, userID)
 	if err != nil {
 		respondServiceError(w, r, err, "get application")
 		return
 	}
 
+	eventResponses := make([]applicationEventResponse, 0, len(events))
+	for _, event := range events {
+		eventResponses = append(eventResponses, applicationEventDTO(event))
+	}
+
 	setETag(w, result.Version)
-	writeSuccess(w, r, http.StatusOK, applicationDTO(result))
+	writeSuccess(w, r, http.StatusOK, applicationDetailResponse{
+		applicationResponse: applicationDTO(result),
+		Events:              eventResponses,
+	})
+}
+
+func (h *Handler) CreateApplicationEvent(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "applicationID"))
+	if err != nil {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid application ID")
+		return
+	}
+
+	var request createApplicationEventRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	var occurredAt pgtype.Timestamptz
+	if request.OccurredAt != nil {
+		occurredAt = pgtype.Timestamptz{Time: *request.OccurredAt, Valid: true}
+	}
+
+	result, err := h.applications.CreateEvent(
+		r.Context(),
+		id,
+		userID,
+		CreateApplicationEventInput{
+			EventType:   request.EventType,
+			Description: request.Description,
+			OccurredAt:  occurredAt,
+		},
+	)
+	if err != nil {
+		respondServiceError(w, r, err, "create application event")
+		return
+	}
+
+	writeSuccess(w, r, http.StatusCreated, applicationEventDTO(result))
 }
 
 func (h *Handler) UpdateApplication(w http.ResponseWriter, r *http.Request) {

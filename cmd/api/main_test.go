@@ -60,6 +60,11 @@ var (
 		Bytes: [16]byte{9},
 		Valid: true,
 	}
+
+	integrationApplicationEventID = pgtype.UUID{
+		Bytes: [16]byte{10},
+		Valid: true,
+	}
 )
 
 const (
@@ -264,6 +269,15 @@ type integrationApplicationRepository struct {
 	archiveCalled bool
 	archiveID     pgtype.UUID
 	archiveUserID pgtype.UUID
+
+	createEventCalled bool
+	createEventID     pgtype.UUID
+	createEventUserID pgtype.UUID
+	createEventType   string
+
+	listEventsCalled bool
+	listEventsID     pgtype.UUID
+	listEventsUserID pgtype.UUID
 }
 
 func (r *integrationApplicationRepository) CreateApplication(
@@ -340,6 +354,44 @@ func (r *integrationApplicationRepository) ArchiveApplication(
 	r.archiveUserID = arg.UserID
 
 	return 1, nil
+}
+
+func (r *integrationApplicationRepository) ListApplicationEvents(
+	_ context.Context,
+	arg generateddb.ListApplicationEventsParams,
+) ([]generateddb.ApplicationEvent, error) {
+	r.listEventsCalled = true
+	r.listEventsID = arg.ApplicationID
+	r.listEventsUserID = arg.UserID
+
+	return []generateddb.ApplicationEvent{{
+		ID:            integrationApplicationEventID,
+		UserID:        arg.UserID,
+		ApplicationID: arg.ApplicationID,
+		EventType:     "created",
+		OccurredAt:    pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		CreatedAt:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	}}, nil
+}
+
+func (r *integrationApplicationRepository) CreateApplicationEvent(
+	_ context.Context,
+	arg generateddb.CreateApplicationEventParams,
+) (generateddb.ApplicationEvent, error) {
+	r.createEventCalled = true
+	r.createEventID = arg.ApplicationID
+	r.createEventUserID = arg.UserID
+	r.createEventType = arg.EventType
+
+	return generateddb.ApplicationEvent{
+		ID:            integrationApplicationEventID,
+		UserID:        arg.UserID,
+		ApplicationID: arg.ApplicationID,
+		EventType:     arg.EventType,
+		Description:   arg.Description,
+		OccurredAt:    arg.OccurredAt,
+		CreatedAt:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	}, nil
 }
 
 type integrationTaskRepository struct {
@@ -1193,6 +1245,14 @@ func TestRouterGetApplicationAcceptsReadScope(t *testing.T) {
 
 	if env.applicationRepo.getUserID != integrationUserID {
 		t.Fatal("expected authenticated user ID to reach repository")
+	}
+
+	if !env.applicationRepo.listEventsCalled {
+		t.Fatal("expected application events to be listed")
+	}
+
+	if env.applicationRepo.listEventsID != integrationApplicationID {
+		t.Fatal("expected application events to be scoped to the application")
 	}
 }
 
@@ -2729,5 +2789,75 @@ func TestRouterArchiveCompanyAcceptsWriteScope(t *testing.T) {
 
 	if env.companyRepo.archiveID != integrationCompanyID || env.companyRepo.archiveUserID != integrationUserID {
 		t.Fatal("expected company ID and authenticated user ID to reach repository")
+	}
+}
+
+func TestRouterCreateApplicationEventAcceptsWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:write"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/applications/"+integrationApplicationID.String()+"/events",
+		"",
+		integrationAccessToken,
+		`{"event_type":"note_added","description":"Recruiter called"}`,
+	)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusCreated,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.applicationRepo.createEventCalled {
+		t.Fatal("expected application event to be created")
+	}
+
+	if env.applicationRepo.createEventID != integrationApplicationID {
+		t.Fatal("expected application ID to reach repository")
+	}
+
+	if env.applicationRepo.createEventUserID != integrationUserID {
+		t.Fatal("expected authenticated user ID to reach repository")
+	}
+
+	if env.applicationRepo.createEventType != "note_added" {
+		t.Fatalf("unexpected event type: %q", env.applicationRepo.createEventType)
+	}
+}
+
+func TestRouterCreateApplicationEventRejectsMissingWriteScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/applications/"+integrationApplicationID.String()+"/events",
+		"",
+		integrationAccessToken,
+		`{"event_type":"note_added","description":"Recruiter called"}`,
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.applicationRepo.createEventCalled {
+		t.Fatal("application event should not be created without write scope")
 	}
 }

@@ -340,3 +340,99 @@ func TestApplicationUpdateRejectsCompanyOwnedByAnotherUser(t *testing.T) {
 		t.Fatal("application repository should not be updated with a foreign company")
 	}
 }
+
+func TestApplicationCreateEventValidatesInput(t *testing.T) {
+	createCalled := false
+	repo := &applicationRepoMock{
+		createEventFn: func(context.Context, generateddb.CreateApplicationEventParams) (generateddb.ApplicationEvent, error) {
+			createCalled = true
+			return generateddb.ApplicationEvent{}, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+
+	_, err := service.CreateEvent(context.Background(), pgtype.UUID{Valid: true}, pgtype.UUID{Valid: true}, CreateApplicationEventInput{
+		EventType:   "created",
+		Description: stringPtr("should not be manual"),
+	})
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for a generated event type, got %v", err)
+	}
+
+	_, err = service.CreateEvent(context.Background(), pgtype.UUID{Valid: true}, pgtype.UUID{Valid: true}, CreateApplicationEventInput{
+		EventType: "note_added",
+	})
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for an empty description, got %v", err)
+	}
+
+	if createCalled {
+		t.Fatal("repository should not be called for invalid event input")
+	}
+}
+
+func TestApplicationCreateEventNotFound(t *testing.T) {
+	repo := &applicationRepoMock{
+		createEventFn: func(context.Context, generateddb.CreateApplicationEventParams) (generateddb.ApplicationEvent, error) {
+			return generateddb.ApplicationEvent{}, pgx.ErrNoRows
+		},
+	}
+
+	service := NewApplicationService(repo)
+	_, err := service.CreateEvent(context.Background(), pgtype.UUID{Valid: true}, pgtype.UUID{Valid: true}, CreateApplicationEventInput{
+		EventType:   "note_added",
+		Description: stringPtr("Recruiter called"),
+	})
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+func TestApplicationGetDetailIncludesEvents(t *testing.T) {
+	applicationID := pgtype.UUID{Bytes: [16]byte{4}, Valid: true}
+	userID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	firstEventID := pgtype.UUID{Bytes: [16]byte{11}, Valid: true}
+	secondEventID := pgtype.UUID{Bytes: [16]byte{12}, Valid: true}
+
+	var received generateddb.ListApplicationEventsParams
+
+	repo := &applicationRepoMock{
+		getFn: func(_ context.Context, p generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{
+				ID:        p.ID,
+				UserID:    p.UserID,
+				RoleTitle: "Backend Engineer",
+				Status:    "interview",
+				Priority:  "high",
+				Metadata:  []byte(`{}`),
+				Tags:      []string{},
+				Version:   2,
+			}, nil
+		},
+		listEventsFn: func(_ context.Context, p generateddb.ListApplicationEventsParams) ([]generateddb.ApplicationEvent, error) {
+			received = p
+			return []generateddb.ApplicationEvent{
+				{ID: firstEventID, EventType: "created"},
+				{ID: secondEventID, EventType: "status_changed"},
+			}, nil
+		},
+	}
+
+	service := NewApplicationService(repo)
+	application, events, err := service.GetDetail(context.Background(), applicationID, userID)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if application.ID != applicationID {
+		t.Fatalf("unexpected application ID: %v", application.ID)
+	}
+	if len(events) != 2 || events[0].ID != firstEventID || events[1].ID != secondEventID {
+		t.Fatalf("unexpected events: %+v", events)
+	}
+	if received.ApplicationID != applicationID || received.UserID != userID {
+		t.Fatalf("unexpected event query params: %+v", received)
+	}
+}

@@ -1449,3 +1449,182 @@ func TestCreateApplicationHandlerRejectsForeignCompany(t *testing.T) {
 		t.Fatal("application repository should not be called for a foreign company")
 	}
 }
+
+func TestGetApplicationHandlerIncludesEvents(t *testing.T) {
+	occurredAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	repo := &applicationRepoMock{
+		getFn: func(_ context.Context, p generateddb.GetApplicationByIDParams) (generateddb.Application, error) {
+			return generateddb.Application{
+				ID:        p.ID,
+				UserID:    p.UserID,
+				RoleTitle: "Backend Engineer",
+				Status:    "interview",
+				Priority:  "high",
+				Metadata:  []byte(`{}`),
+				Tags:      []string{},
+				Version:   3,
+			}, nil
+		},
+		listEventsFn: func(context.Context, generateddb.ListApplicationEventsParams) ([]generateddb.ApplicationEvent, error) {
+			return []generateddb.ApplicationEvent{
+				{
+					ID:         handlerTestRecordID,
+					EventType:  "created",
+					ToStatus:   stringPtr("saved"),
+					OccurredAt: pgtype.Timestamptz{Time: occurredAt, Valid: true},
+				},
+				{
+					ID:          handlerTestRecordID,
+					EventType:   "note_added",
+					Description: stringPtr("Recruiter called"),
+					OccurredAt:  pgtype.Timestamptz{Time: occurredAt.Add(time.Hour), Valid: true},
+				},
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(repo),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/applications/{applicationID}",
+		"/applications/"+handlerTestRecordID.String(),
+		"",
+		handler.GetApplication,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if recorder.Header().Get("ETag") != `"3"` {
+		t.Fatalf("expected ETag \"3\", got %q", recorder.Header().Get("ETag"))
+	}
+
+	response := decodeHandlerResponse[applicationDetailResponse](t, recorder)
+	if len(response.Events) != 2 {
+		t.Fatalf("expected 2 events, got %+v", response.Events)
+	}
+	if response.Events[1].EventType != "note_added" {
+		t.Fatalf("unexpected event type: %q", response.Events[1].EventType)
+	}
+	if response.Events[1].Description == nil || *response.Events[1].Description != "Recruiter called" {
+		t.Fatalf("unexpected event description: %v", response.Events[1].Description)
+	}
+}
+
+func TestCreateApplicationEventHandlerSuccess(t *testing.T) {
+	var received generateddb.CreateApplicationEventParams
+
+	repo := &applicationRepoMock{
+		createEventFn: func(_ context.Context, p generateddb.CreateApplicationEventParams) (generateddb.ApplicationEvent, error) {
+			received = p
+			return generateddb.ApplicationEvent{
+				ID:            handlerTestRecordID,
+				UserID:        p.UserID,
+				ApplicationID: p.ApplicationID,
+				EventType:     p.EventType,
+				Description:   p.Description,
+				OccurredAt:    p.OccurredAt,
+				CreatedAt:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(repo),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/applications/{applicationID}/events",
+		"/applications/"+handlerTestRecordID.String()+"/events",
+		`{"event_type":"note_added","description":"Recruiter called","occurred_at":"2026-12-01T09:00:00Z"}`,
+		handler.CreateApplicationEvent,
+	)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("expected status 201, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if received.UserID != handlerTestUserID || received.ApplicationID != handlerTestRecordID {
+		t.Fatal("expected authenticated user and application IDs to reach the service")
+	}
+	if received.EventType != "note_added" {
+		t.Fatalf("unexpected event type: %q", received.EventType)
+	}
+	if received.Description == nil || *received.Description != "Recruiter called" {
+		t.Fatalf("unexpected description: %v", received.Description)
+	}
+	if !received.OccurredAt.Valid {
+		t.Fatal("expected occurred_at to be parsed")
+	}
+
+	response := decodeHandlerResponse[applicationEventResponse](t, recorder)
+	if response.EventType != "note_added" || response.ID != handlerTestRecordID.String() {
+		t.Fatalf("unexpected event response: %+v", response)
+	}
+}
+
+func TestCreateApplicationEventHandlerValidatesInput(t *testing.T) {
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/applications/{applicationID}/events",
+		"/applications/"+handlerTestRecordID.String()+"/events",
+		`{"event_type":"created","description":"not manual"}`,
+		handler.CreateApplicationEvent,
+	)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	envelope := decodeHandlerError(t, recorder)
+	if envelope.Error.Code != "VALIDATION_FAILED" {
+		t.Fatalf("unexpected error code: %q", envelope.Error.Code)
+	}
+	if envelope.Error.Fields["event_type"] == "" {
+		t.Fatalf("expected event_type field detail, got %+v", envelope.Error.Fields)
+	}
+}
+
+func TestCreateApplicationEventHandlerNotFound(t *testing.T) {
+	repo := &applicationRepoMock{
+		createEventFn: func(context.Context, generateddb.CreateApplicationEventParams) (generateddb.ApplicationEvent, error) {
+			return generateddb.ApplicationEvent{}, pgx.ErrNoRows
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(repo),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodPost,
+		"/applications/{applicationID}/events",
+		"/applications/"+handlerTestRecordID.String()+"/events",
+		`{"event_type":"note_added","description":"Recruiter called"}`,
+		handler.CreateApplicationEvent,
+	)
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("expected status 404, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+}

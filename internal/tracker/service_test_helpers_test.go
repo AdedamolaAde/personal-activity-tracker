@@ -10,12 +10,14 @@ import (
 )
 
 type applicationRepoMock struct {
-	createFn  func(context.Context, generateddb.CreateApplicationParams) (generateddb.Application, error)
-	getFn     func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error)
-	listFn    func(context.Context, generateddb.ListApplicationsParams) ([]generateddb.Application, error)
-	countFn   func(context.Context, generateddb.CountApplicationsParams) (int64, error)
-	updateFn  func(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error)
-	archiveFn func(context.Context, generateddb.ArchiveApplicationParams) (int64, error)
+	createFn      func(context.Context, generateddb.CreateApplicationParams) (generateddb.Application, error)
+	getFn         func(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error)
+	listFn        func(context.Context, generateddb.ListApplicationsParams) ([]generateddb.Application, error)
+	countFn       func(context.Context, generateddb.CountApplicationsParams) (int64, error)
+	updateFn      func(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error)
+	archiveFn     func(context.Context, generateddb.ArchiveApplicationParams) (int64, error)
+	listEventsFn  func(context.Context, generateddb.ListApplicationEventsParams) ([]generateddb.ApplicationEvent, error)
+	createEventFn func(context.Context, generateddb.CreateApplicationEventParams) (generateddb.ApplicationEvent, error)
 }
 
 func (m *applicationRepoMock) CreateApplication(ctx context.Context, p generateddb.CreateApplicationParams) (generateddb.Application, error) {
@@ -46,6 +48,20 @@ func (m *applicationRepoMock) UpdateApplication(ctx context.Context, p generated
 
 func (m *applicationRepoMock) ArchiveApplication(ctx context.Context, p generateddb.ArchiveApplicationParams) (int64, error) {
 	return m.archiveFn(ctx, p)
+}
+
+func (m *applicationRepoMock) ListApplicationEvents(ctx context.Context, p generateddb.ListApplicationEventsParams) ([]generateddb.ApplicationEvent, error) {
+	if m.listEventsFn == nil {
+		return []generateddb.ApplicationEvent{}, nil
+	}
+	return m.listEventsFn(ctx, p)
+}
+
+func (m *applicationRepoMock) CreateApplicationEvent(ctx context.Context, p generateddb.CreateApplicationEventParams) (generateddb.ApplicationEvent, error) {
+	if m.createEventFn == nil {
+		return generateddb.ApplicationEvent{}, nil
+	}
+	return m.createEventFn(ctx, p)
 }
 
 type taskRepoMock struct {

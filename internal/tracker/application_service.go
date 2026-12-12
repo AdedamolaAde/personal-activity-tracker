@@ -21,6 +21,10 @@ var priorities = []string{"low", "medium", "high", "urgent"}
 
 var workModes = []string{"remote", "hybrid", "onsite", "unknown"}
 
+var manualApplicationEventTypes = []string{
+	"note_added", "follow_up", "interview", "assessment", "other",
+}
+
 type ApplicationRepository interface {
 	CreateApplication(context.Context, generateddb.CreateApplicationParams) (generateddb.Application, error)
 	GetApplicationByID(context.Context, generateddb.GetApplicationByIDParams) (generateddb.Application, error)
@@ -28,6 +32,8 @@ type ApplicationRepository interface {
 	CountApplications(context.Context, generateddb.CountApplicationsParams) (int64, error)
 	UpdateApplication(context.Context, generateddb.UpdateApplicationParams) (generateddb.Application, error)
 	ArchiveApplication(context.Context, generateddb.ArchiveApplicationParams) (int64, error)
+	ListApplicationEvents(context.Context, generateddb.ListApplicationEventsParams) ([]generateddb.ApplicationEvent, error)
+	CreateApplicationEvent(context.Context, generateddb.CreateApplicationEventParams) (generateddb.ApplicationEvent, error)
 }
 
 // CompanyLookup resolves a company scoped to an owner. It lets related
@@ -84,6 +90,12 @@ type ListApplicationsInput struct {
 	SearchQuery  *string
 	PageOffset   int32
 	PageLimit    int32
+}
+
+type CreateApplicationEventInput struct {
+	EventType   string
+	Description *string
+	OccurredAt  pgtype.Timestamptz
 }
 
 type UpdateApplicationInput struct {
@@ -172,6 +184,70 @@ func (s *ApplicationService) Get(
 	}
 	if err != nil {
 		return generateddb.Application{}, fmt.Errorf("get application: %w", err)
+	}
+
+	return result, nil
+}
+
+// GetDetail returns the application together with its chronological event
+// history. Ownership is checked before listing so a foreign application ID is
+// reported as not found instead of an empty timeline.
+func (s *ApplicationService) GetDetail(
+	ctx context.Context,
+	id, userID pgtype.UUID,
+) (generateddb.Application, []generateddb.ApplicationEvent, error) {
+	application, err := s.Get(ctx, id, userID)
+	if err != nil {
+		return generateddb.Application{}, nil, err
+	}
+
+	events, err := s.applications.ListApplicationEvents(
+		ctx,
+		generateddb.ListApplicationEventsParams{
+			ApplicationID: id,
+			UserID:        userID,
+		},
+	)
+	if err != nil {
+		return generateddb.Application{}, nil, fmt.Errorf("list application events: %w", err)
+	}
+
+	return application, events, nil
+}
+
+func (s *ApplicationService) CreateEvent(
+	ctx context.Context,
+	applicationID, userID pgtype.UUID,
+	input CreateApplicationEventInput,
+) (generateddb.ApplicationEvent, error) {
+	eventType := strings.TrimSpace(input.EventType)
+	if err := validateEnum("event_type", eventType, manualApplicationEventTypes...); err != nil {
+		return generateddb.ApplicationEvent{}, err
+	}
+
+	description := ""
+	if input.Description != nil {
+		description = strings.TrimSpace(*input.Description)
+	}
+	if err := validateRequiredText("description", description); err != nil {
+		return generateddb.ApplicationEvent{}, err
+	}
+
+	result, err := s.applications.CreateApplicationEvent(
+		ctx,
+		generateddb.CreateApplicationEventParams{
+			UserID:        userID,
+			ApplicationID: applicationID,
+			EventType:     eventType,
+			Description:   optionalString(&description),
+			OccurredAt:    input.OccurredAt,
+		},
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return generateddb.ApplicationEvent{}, ErrNotFound
+	}
+	if err != nil {
+		return generateddb.ApplicationEvent{}, fmt.Errorf("create application event: %w", err)
 	}
 
 	return result, nil

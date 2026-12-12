@@ -130,6 +130,13 @@ func newRouter(
 			return auth.RequireScope("applications:write", next)
 		}).Delete("/api/v1/applications/{applicationID}", trackerHandler.ArchiveApplication)
 
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("applications:write", next)
+		}).Post(
+			"/api/v1/applications/{applicationID}/events",
+			trackerHandler.CreateApplicationEvent,
+		)
+
 		// Tasks.
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("tasks:read", next)
