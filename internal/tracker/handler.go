@@ -26,18 +26,26 @@ type Handler struct {
 	applications *ApplicationService
 	tasks        *TaskService
 	activities   *ActivityService
+	readModels   *ReadModelService
 }
 
 func NewHandler(
 	applications *ApplicationService,
 	tasks *TaskService,
 	activities *ActivityService,
+	readModels ...*ReadModelService,
 ) *Handler {
-	return &Handler{
+	handler := &Handler{
 		applications: applications,
 		tasks:        tasks,
 		activities:   activities,
 	}
+
+	if len(readModels) > 0 {
+		handler.readModels = readModels[0]
+	}
+
+	return handler
 }
 
 func writeSuccess(w http.ResponseWriter, r *http.Request, status int, value any) {
@@ -1225,4 +1233,87 @@ func stringPointer(value string) *string {
 	}
 
 	return &value
+}
+
+// GetDashboard returns the authenticated user's dashboard read model.
+func (h *Handler) GetDashboard(w http.ResponseWriter, r *http.Request) {
+	if h.readModels == nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "dashboard service unavailable")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	result, err := h.readModels.Dashboard(r.Context(), userID)
+	if err != nil {
+		respondServiceError(w, r, err, "get dashboard")
+		return
+	}
+
+	writeSuccess(w, r, http.StatusOK, result)
+}
+
+// ListAgenda returns the authenticated user's combined agenda.
+func (h *Handler) ListAgenda(w http.ResponseWriter, r *http.Request) {
+	if h.readModels == nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "agenda service unavailable")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	query := r.URL.Query()
+
+	from, err := parseTime(query.Get("from"))
+	if err != nil {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid from; expected RFC3339 timestamp")
+		return
+	}
+
+	to, err := parseTime(query.Get("to"))
+	if err != nil {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid to; expected RFC3339 timestamp")
+		return
+	}
+
+	limit, offset, err := parsePagination(r)
+	if err != nil {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid pagination parameters")
+		return
+	}
+
+	result, err := h.readModels.ListAgenda(
+		r.Context(),
+		userID,
+		ListAgendaInput{
+			From:       from,
+			To:         to,
+			PageLimit:  limit,
+			PageOffset: offset,
+		},
+	)
+	if err != nil {
+		respondServiceError(w, r, err, "list agenda")
+		return
+	}
+
+	page, pageSize := pageMetadata(limit, offset)
+
+	writeSuccessList(
+		w,
+		r,
+		http.StatusOK,
+		result.Items,
+		page,
+		pageSize,
+		result.Total,
+	)
 }

@@ -194,20 +194,22 @@ func (s *AccessTokenService) Revoke(
 }
 
 var allowedAccessTokenScopes = map[string]struct{}{
-	"projects:read":      {},
-	"projects:write":     {},
-	"companies:read":     {},
-	"companies:write":    {},
-	"profile:read":       {},
-	"profile:write":      {},
-	"applications:read":  {},
-	"applications:write": {},
-	"tasks:read":         {},
-	"tasks:write":        {},
 	"activities:read":    {},
 	"activities:write":   {},
+	"agenda:read":        {},
+	"applications:read":  {},
+	"applications:write": {},
+	"companies:read":     {},
+	"companies:write":    {},
+	"dashboard:read":     {},
+	"profile:read":       {},
+	"profile:write":      {},
+	"projects:read":      {},
+	"projects:write":     {},
 	"reminders:read":     {},
 	"reminders:write":    {},
+	"tasks:read":         {},
+	"tasks:write":        {},
 }
 
 func normalizeAccessTokenScopes(scopes []string) []string {

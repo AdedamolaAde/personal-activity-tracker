@@ -5,9 +5,10 @@ Baseline: 11 December 2026.
 Current state after `a3a8f7d` and `1e93487`:
 
 - Implemented: auth/sessions/tokens, profile settings, applications, tasks,
-  activities, reminders, projects, companies, observability.
-- Projects and companies are documented in OpenAPI and covered by handler,
-  router, and PostgreSQL integration tests.
+  activities, reminders, projects, companies, dashboard, agenda, idempotency,
+  observability.
+- Projects, companies, dashboard, and agenda are documented in OpenAPI and
+  covered by handler, router, and PostgreSQL integration tests.
 - Applications validate that a linked `company_id` belongs to the authenticated
   user; cross-tenant IDs return `404`.
 - `EMAIL_DELIVERY_ENABLED` (default `false`) gates the email channel for both
@@ -19,8 +20,11 @@ Current state after `a3a8f7d` and `1e93487`:
   responses for stale versions.
 - Application detail includes the full event timeline, and manual timeline
   events can be appended with `POST /api/v1/applications/{applicationID}/events`.
-- Not implemented yet: dashboard, agenda, insights, capture, import/export,
-  CSRF, rate limiting, the registration switch, frontend, CLI.
+- Mutating endpoints accept an `Idempotency-Key` header for safe retries;
+  responses are stored and replayed per `(user, key)`, and key reuse with a
+  different body returns `409`.
+- Not implemented yet: insights, import/export, CSRF, rate limiting, the
+  registration switch, email delivery provider, frontend, CLI.
 
 Each task below is independently shippable. Complete them in order.
 
@@ -207,8 +211,6 @@ Acceptance:
 
 ## Queued after this pipeline
 
-- Dashboard and agenda read models.
-- Capture with `Idempotency-Key` replay protection.
 - Insights: funnel, heatmap, time in stage, streaks.
 - CSRF, login/capture rate limiting, and the registration-disable switch.
 - Email delivery provider and cleanup job for idempotency keys.

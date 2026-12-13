@@ -10,6 +10,7 @@ import (
 
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/idempotency"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -603,6 +604,44 @@ func (r *integrationCompanyRepository) ArchiveCompany(
 	return 1, nil
 }
 
+type integrationIdempotencyStore struct {
+	getCalled    bool
+	getUserID    pgtype.UUID
+	getKey       string
+	createCalled bool
+
+	getErr    error
+	getReturn generateddb.IdempotencyKey
+	hasGet    bool
+}
+
+func (s *integrationIdempotencyStore) GetIdempotencyKey(
+	_ context.Context,
+	arg generateddb.GetIdempotencyKeyParams,
+) (generateddb.IdempotencyKey, error) {
+	s.getCalled = true
+	s.getUserID = arg.UserID
+	s.getKey = arg.Key
+
+	if s.getErr != nil {
+		return generateddb.IdempotencyKey{}, s.getErr
+	}
+
+	if s.hasGet {
+		return s.getReturn, nil
+	}
+
+	return generateddb.IdempotencyKey{}, pgx.ErrNoRows
+}
+
+func (s *integrationIdempotencyStore) CreateIdempotencyKey(
+	_ context.Context,
+	_ generateddb.CreateIdempotencyKeyParams,
+) error {
+	s.createCalled = true
+	return nil
+}
+
 type integrationReminderRepository struct {
 	listCalled     bool
 	listUserID     pgtype.UUID
@@ -882,15 +921,17 @@ func (r *integrationActivityRepository) ListActivities(
 // -----------------------------------------------------------------------------
 
 type integrationTestEnvironment struct {
-	router          http.Handler
-	sessionRepo     *integrationSessionRepository
-	accessTokenRepo *integrationAccessTokenRepository
-	applicationRepo *integrationApplicationRepository
-	taskRepo        *integrationTaskRepository
-	activityRepo    *integrationActivityRepository
-	reminderRepo    *integrationReminderRepository
-	projectRepo     *integrationProjectRepository
-	companyRepo     *integrationCompanyRepository
+	router             http.Handler
+	sessionRepo        *integrationSessionRepository
+	accessTokenRepo    *integrationAccessTokenRepository
+	applicationRepo    *integrationApplicationRepository
+	taskRepo           *integrationTaskRepository
+	activityRepo       *integrationActivityRepository
+	reminderRepo       *integrationReminderRepository
+	projectRepo        *integrationProjectRepository
+	companyRepo        *integrationCompanyRepository
+	idempotencyStore   *integrationIdempotencyStore
+	idempotencyService *idempotency.Service
 }
 
 func newIntegrationTestEnvironment(
@@ -906,6 +947,9 @@ func newIntegrationTestEnvironment(
 	companyRepo := &integrationCompanyRepository{}
 	companyService := tracker.NewCompanyService(companyRepo)
 	companyHandler := tracker.NewCompanyHandler(companyService)
+
+	idempotencyStore := &integrationIdempotencyStore{}
+	idempotencyService := idempotency.NewService(idempotencyStore)
 
 	sessionRepo := &integrationSessionRepository{
 		expectedHash: auth.HashSessionToken(integrationSessionToken),
@@ -970,18 +1014,21 @@ func newIntegrationTestEnvironment(
 		reminderHandler,
 		projectHandler,
 		companyHandler,
+		idempotencyService,
 	)
 
 	return &integrationTestEnvironment{
-		router:          router,
-		sessionRepo:     sessionRepo,
-		accessTokenRepo: accessTokenRepo,
-		applicationRepo: applicationRepo,
-		taskRepo:        taskRepo,
-		activityRepo:    activityRepo,
-		reminderRepo:    reminderRepo,
-		projectRepo:     projectRepo,
-		companyRepo:     companyRepo,
+		router:             router,
+		sessionRepo:        sessionRepo,
+		accessTokenRepo:    accessTokenRepo,
+		applicationRepo:    applicationRepo,
+		taskRepo:           taskRepo,
+		activityRepo:       activityRepo,
+		reminderRepo:       reminderRepo,
+		projectRepo:        projectRepo,
+		companyRepo:        companyRepo,
+		idempotencyStore:   idempotencyStore,
+		idempotencyService: idempotencyService,
 	}
 }
 
@@ -2859,5 +2906,164 @@ func TestRouterCreateApplicationEventRejectsMissingWriteScope(t *testing.T) {
 
 	if env.applicationRepo.createEventCalled {
 		t.Fatal("application event should not be created without write scope")
+	}
+}
+
+func TestRouterIdempotencyKeyCacheMissStoresResponse(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"applications:write"})
+
+	response := performIntegrationRequestWithHeaders(
+		env.router,
+		http.MethodPost,
+		"/api/v1/applications",
+		integrationSessionToken,
+		"",
+		`{"role_title":"Backend Engineer"}`,
+		map[string]string{idempotency.HeaderName: "idem-key-1"},
+	)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusCreated,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !env.idempotencyStore.createCalled {
+		t.Fatal("expected idempotency key to be stored on cache miss")
+	}
+
+	if !env.idempotencyStore.getCalled {
+		t.Fatal("expected idempotency key to be checked on cache miss")
+	}
+}
+
+func TestRouterIdempotencyKeyCacheHitReplaysResponse(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"applications:write"})
+
+	// Simulate a previously stored response.
+	env.idempotencyStore.hasGet = true
+	env.idempotencyStore.getReturn = generateddb.IdempotencyKey{
+		UserID:         integrationUserID,
+		Key:            "idem-key-2",
+		RequestHash:    idempotency.HashRequest(http.MethodPost, "/api/v1/applications", []byte(`{"role_title":"Backend Engineer"}`)),
+		ResponseStatus: idempotency.Int32Ptr(201),
+		ResponseBody:   []byte(`{"data":{"id":"cached-app","role_title":"Backend Engineer"}}`),
+		CreatedAt:      pgtype.Timestamptz{},
+	}
+
+	response := performIntegrationRequestWithHeaders(
+		env.router,
+		http.MethodPost,
+		"/api/v1/applications",
+		integrationSessionToken,
+		"",
+		`{"role_title":"Backend Engineer"}`,
+		map[string]string{idempotency.HeaderName: "idem-key-2"},
+	)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusCreated,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if !strings.Contains(response.Body.String(), `"cached-app"`) {
+		t.Fatalf("expected cached response body, got %s", response.Body.String())
+	}
+
+	if env.idempotencyStore.createCalled {
+		t.Fatal("idempotency key should not be stored again on cache hit")
+	}
+}
+
+func TestRouterIdempotencyKeyDifferentBodyReturnsConflict(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"applications:write"})
+
+	env.idempotencyStore.hasGet = true
+	env.idempotencyStore.getReturn = generateddb.IdempotencyKey{
+		UserID:         integrationUserID,
+		Key:            "idem-key-3",
+		RequestHash:    "original-hash",
+		ResponseStatus: idempotency.Int32Ptr(201),
+		ResponseBody:   []byte(`{"data":{"id":"original"}}`),
+		CreatedAt:      pgtype.Timestamptz{},
+	}
+
+	response := performIntegrationRequestWithHeaders(
+		env.router,
+		http.MethodPost,
+		"/api/v1/applications",
+		integrationSessionToken,
+		"",
+		`{"role_title":"Different Role"}`,
+		map[string]string{idempotency.HeaderName: "idem-key-3"},
+	)
+
+	if response.Code != http.StatusConflict {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusConflict,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+func TestRouterIdempotencyKeyIgnoredForGet(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"applications:read"})
+
+	response := performIntegrationRequestWithHeaders(
+		env.router,
+		http.MethodGet,
+		"/api/v1/applications",
+		integrationSessionToken,
+		"",
+		"",
+		map[string]string{idempotency.HeaderName: "idem-key-get"},
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.idempotencyStore.getCalled || env.idempotencyStore.createCalled {
+		t.Fatal("idempotency store should not be called for GET requests")
+	}
+}
+
+func TestRouterIdempotencyKeyNoKeyPassesThrough(t *testing.T) {
+	env := newIntegrationTestEnvironment(t, []string{"applications:write"})
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodPost,
+		"/api/v1/applications",
+		integrationSessionToken,
+		"",
+		`{"role_title":"Backend Engineer"}`,
+	)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusCreated,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+
+	if env.idempotencyStore.getCalled || env.idempotencyStore.createCalled {
+		t.Fatal("idempotency store should not be called without a key")
 	}
 }

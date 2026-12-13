@@ -6,6 +6,7 @@ import (
 
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/idempotency"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/go-chi/chi/v5"
@@ -20,6 +21,7 @@ func newRouter(
 	reminderHandler *tracker.ReminderHandler,
 	projectHandler *tracker.ProjectHandler,
 	companyHandler *tracker.CompanyHandler,
+	idempotencyService *idempotency.Service,
 ) http.Handler {
 	logger := api.logger
 	if logger == nil {
@@ -69,6 +71,7 @@ func newRouter(
 		r.Use(func(next http.Handler) http.Handler {
 			return auth.AuthMiddleware(sessionService, next)
 		})
+		r.Use(idempotency.Middleware(idempotencyService))
 
 		r.Post("/api/v1/auth/logout", authHandler.Logout)
 
@@ -108,6 +111,17 @@ func newRouter(
 				next,
 			)
 		})
+		r.Use(idempotency.Middleware(idempotencyService))
+
+		// Dashboard.
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("dashboard:read", next)
+		}).Get("/api/v1/dashboard", trackerHandler.GetDashboard)
+
+		// Agenda.
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("agenda:read", next)
+		}).Get("/api/v1/agenda", trackerHandler.ListAgenda)
 
 		// Applications.
 		r.With(func(next http.Handler) http.Handler {

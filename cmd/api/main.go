@@ -12,6 +12,7 @@ import (
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/database"
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/idempotency"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -74,6 +75,8 @@ func main() {
 	)
 	store := tracker.NewStore(api.queries)
 
+	idempotencyService := idempotency.NewService(store)
+
 	applicationService := tracker.NewApplicationService(
 		store,
 		tracker.WithEmailDeliveryEnabled(emailDeliveryEnabled),
@@ -84,7 +87,14 @@ func main() {
 		tracker.WithEmailDeliveryEnabled(emailDeliveryEnabled),
 	)
 	activityService := tracker.NewActivityService(store)
-	trackerHandler := tracker.NewHandler(applicationService, taskService, activityService)
+	readModelService := tracker.NewReadModelService(store)
+
+	trackerHandler := tracker.NewHandler(
+		applicationService,
+		taskService,
+		activityService,
+		readModelService,
+	)
 
 	projectService := tracker.NewProjectService(store)
 	projectHandler := tracker.NewProjectHandler(projectService)
@@ -107,6 +117,7 @@ func main() {
 		reminderHandler,
 		projectHandler,
 		companyHandler,
+		idempotencyService,
 	)
 
 	server := &http.Server{
