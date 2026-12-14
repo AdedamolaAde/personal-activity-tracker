@@ -22,12 +22,14 @@ type mockUserCreator struct {
 	updateErr    error
 	arg          generateddb.CreateUserParams
 	updateArg    generateddb.UpdateUserProfileParams
+	created      bool
 }
 
 func (m *mockUserCreator) CreateUser(
 	ctx context.Context,
 	arg generateddb.CreateUserParams,
 ) (generateddb.User, error) {
+	m.created = true
 	m.arg = arg
 	return m.user, m.err
 }

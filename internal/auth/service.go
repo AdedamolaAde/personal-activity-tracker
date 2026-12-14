@@ -15,10 +15,22 @@ import (
 )
 
 var (
-	ErrInvalidInput       = errors.New("invalid input")
-	ErrEmailAlreadyExists = errors.New("email already exists")
-	ErrInvalidCredentials = errors.New("invalid email or password")
+	ErrInvalidInput         = errors.New("invalid input")
+	ErrEmailAlreadyExists   = errors.New("email already exists")
+	ErrInvalidCredentials   = errors.New("invalid email or password")
+	ErrRegistrationDisabled = errors.New("registration is disabled")
 )
+
+// ServiceOption customizes auth services at construction time.
+type ServiceOption func(*Service)
+
+// WithRegistrationEnabled enables or disables user registration. Registration
+// is enabled by default; disable it when new accounts should not be created.
+func WithRegistrationEnabled(enabled bool) ServiceOption {
+	return func(s *Service) {
+		s.registrationEnabled = enabled
+	}
+}
 
 type UserRepository interface {
 	CreateUser(
@@ -43,13 +55,21 @@ type UserRepository interface {
 }
 
 type Service struct {
-	users UserRepository
+	users               UserRepository
+	registrationEnabled bool
 }
 
-func NewService(users UserRepository) *Service {
-	return &Service{
-		users: users,
+func NewService(users UserRepository, options ...ServiceOption) *Service {
+	s := &Service{
+		users:               users,
+		registrationEnabled: true,
 	}
+
+	for _, option := range options {
+		option(s)
+	}
+
+	return s
 }
 
 type RegisterInput struct {
@@ -75,6 +95,10 @@ func (s *Service) Register(
 	ctx context.Context,
 	input RegisterInput,
 ) (RegisteredUser, error) {
+	if !s.registrationEnabled {
+		return RegisteredUser{}, ErrRegistrationDisabled
+	}
+
 	email := strings.ToLower(strings.TrimSpace(input.Email))
 	displayName := strings.TrimSpace(input.DisplayName)
 

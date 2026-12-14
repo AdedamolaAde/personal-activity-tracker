@@ -1840,6 +1840,17 @@ components:
       schema:
         type: string
         example: "idem-key-abc123"
+    CSRFTokenParam:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: >
+        CSRF token for state-changing requests. Must match the value of the
+        `csrf_token` cookie set on login. Required on POST, PATCH, PUT, and
+        DELETE requests that carry a session cookie.
+      schema:
+        type: string
+        example: "csrf-token-value"
 
   headers:
     ETag:
@@ -1875,6 +1886,12 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
     Conflict:
       description: Conflict such as a duplicate email or unknown field.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: Rate limit exceeded; too many requests.
       content:
         application/json:
           schema:
@@ -1958,6 +1975,9 @@ paths:
     post:
       tags: [Auth]
       summary: Register a user account
+      description: >
+        Registration can be disabled by setting `REGISTRATION_ENABLED=false`.
+        When disabled, this endpoint returns 403.
       requestBody:
         required: true
         content:
@@ -1973,6 +1993,8 @@ paths:
                 $ref: "#/components/schemas/UserProfileResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
         "500":
@@ -2003,6 +2025,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
 

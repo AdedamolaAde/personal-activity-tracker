@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/csrf"
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -160,6 +161,43 @@ func TestRegisterHandlerDuplicateEmail(t *testing.T) {
 	}
 }
 
+func TestRegisterHandlerDisabled(t *testing.T) {
+	mock := &mockUserCreator{}
+
+	handler := NewHandler(
+		NewService(mock, WithRegistrationEnabled(false)),
+		NewSessionService(&mockSessionRepository{}),
+		NewAccessTokenService(&mockAccessTokenRepository{}),
+		false,
+	)
+
+	body := []byte(`{
+		"email": "test@example.com",
+		"password": "SecurePassword123",
+		"display_name": "Test User"
+	}`)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/auth/register",
+		bytes.NewReader(body),
+	)
+
+	recorder := httptest.NewRecorder()
+
+	handler.Register(recorder, request)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d: %s",
+			recorder.Code, recorder.Body.String())
+	}
+
+	// The user creator should not have been called.
+	if mock.created {
+		t.Fatal("user creator should not be called when registration is disabled")
+	}
+}
+
 func TestRegisterHandlerUnknownField(t *testing.T) {
 	handler := newTestHandler(&mockUserCreator{})
 
@@ -259,41 +297,58 @@ func TestLoginHandlerSuccess(t *testing.T) {
 
 	cookies := recorder.Result().Cookies()
 
-	if len(cookies) != 1 {
-		t.Fatalf("expected 1 cookie, got %d", len(cookies))
+	if len(cookies) != 2 {
+		t.Fatalf("expected 2 cookies, got %d", len(cookies))
 	}
 
-	cookie := cookies[0]
-
-	if cookie.Name != "session" {
-		t.Errorf("expected cookie name session, got %q", cookie.Name)
+	var sessionCookie, csrfCookie *http.Cookie
+	for _, c := range cookies {
+		switch c.Name {
+		case "session":
+			sessionCookie = c
+		case csrf.CookieName:
+			csrfCookie = c
+		}
 	}
 
-	if cookie.Value == "" {
+	if sessionCookie == nil {
+		t.Fatal("expected session cookie")
+	}
+	if csrfCookie == nil {
+		t.Fatal("expected csrf_token cookie")
+	}
+	if csrfCookie.HttpOnly {
+		t.Errorf("expected csrf_token cookie to not be HttpOnly")
+	}
+	if csrfCookie.Value == "" {
+		t.Errorf("expected csrf_token cookie to have a value")
+	}
+
+	if sessionCookie.Value == "" {
 		t.Error("expected session cookie to contain a token")
 	}
 
-	if !cookie.HttpOnly {
+	if !sessionCookie.HttpOnly {
 		t.Error("expected session cookie to be HttpOnly")
 	}
 
-	if cookie.Secure {
+	if sessionCookie.Secure {
 		t.Error("expected Secure to be false in this test")
 	}
 
-	if cookie.SameSite != http.SameSiteLaxMode {
-		t.Errorf("expected SameSite=Lax, got %v", cookie.SameSite)
+	if sessionCookie.SameSite != http.SameSiteLaxMode {
+		t.Errorf("expected SameSite=Lax, got %v", sessionCookie.SameSite)
 	}
 
-	if cookie.Path != "/" {
-		t.Errorf("expected cookie path /, got %q", cookie.Path)
+	if sessionCookie.Path != "/" {
+		t.Errorf("expected cookie path /, got %q", sessionCookie.Path)
 	}
 
-	if cookie.MaxAge != int(defaultSessionExpiry.Seconds()) {
-		t.Errorf("unexpected cookie MaxAge: %d", cookie.MaxAge)
+	if sessionCookie.MaxAge != int(defaultSessionExpiry.Seconds()) {
+		t.Errorf("unexpected cookie MaxAge: %d", sessionCookie.MaxAge)
 	}
 
-	if cookie.Expires.IsZero() || !cookie.Expires.After(time.Now()) {
+	if sessionCookie.Expires.IsZero() || !sessionCookie.Expires.After(time.Now()) {
 		t.Error("expected cookie expiry to be in the future")
 	}
 
@@ -305,13 +360,13 @@ func TestLoginHandlerSuccess(t *testing.T) {
 		t.Error("session was creasted for the wrong user")
 	}
 
-	expectedHash := HashSessionToken(cookie.Value)
+	expectedHash := HashSessionToken(sessionCookie.Value)
 
 	if sessionMock.createArg.TokenHash != expectedHash {
 		t.Error("expected database to receive the hashed session token")
 	}
 
-	if sessionMock.createArg.TokenHash == cookie.Value {
+	if sessionMock.createArg.TokenHash == sessionCookie.Value {
 		t.Error("raw session token must not be stored in the database")
 	}
 

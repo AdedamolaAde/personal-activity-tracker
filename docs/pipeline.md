@@ -6,7 +6,7 @@ Current state after `a3a8f7d` and `1e93487`:
 
 - Implemented: auth/sessions/tokens, profile settings, applications, tasks,
   activities, reminders, projects, companies, dashboard, agenda, idempotency,
-  insights, observability.
+  insights, CSRF, rate limiting, registration-disable, observability.
 - Projects, companies, dashboard, agenda, and insights are documented in
   OpenAPI and covered by handler, router, and PostgreSQL integration tests.
 - Applications validate that a linked `company_id` belongs to the authenticated
@@ -24,8 +24,11 @@ Current state after `a3a8f7d` and `1e93487`:
   responses are stored and replayed per `(user, key)`, and key reuse with a
   different body returns `409`.
 - Insights expose funnel, heatmap, time in stage, and streaks read models.
-- Not implemented yet: import/export, CSRF, rate limiting, the registration
-  switch, email delivery provider, frontend, CLI.
+- Session-authenticated mutating requests require double-submit cookie CSRF
+  protection (`X-CSRF-Token` header matching `csrf_token` cookie).
+- Login is rate limited per client IP (`429` with `Retry-After`).
+- Registration can be disabled with `REGISTRATION_ENABLED=false` (`403`).
+- Not implemented yet: import/export, email delivery provider, frontend, CLI.
 
 Each task below is independently shippable. Complete them in order.
 
@@ -245,8 +248,29 @@ Status:
   endpoints.
 - Implementation notes are in `docs/task-7-insights.md`.
 
+## Task 8 — ✅ Complete: CSRF, login rate limiting, registration-disable switch
+
+**Goal:** harden the API against CSRF, brute-force login, and unwanted
+registrations.
+
+Status:
+
+- `internal/ratelimit/rate_limit.go` — fixed-window rate limiter with
+  `ClientIP` extraction and HTTP middleware returning 429.
+- `internal/csrf/csrf.go` — double-submit cookie CSRF middleware
+  (`X-CSRF-Token` header vs `csrf_token` cookie) for session-authenticated
+  mutating requests.
+- `REGISTRATION_ENABLED` env var (default `true`); when `false`,
+  `POST /api/v1/auth/register` returns 403.
+- Login (`POST /api/v1/auth/login`) rate limited per client IP; configurable
+  via `RATE_LIMIT_LOGIN_MAX_ATTEMPTS` and `RATE_LIMIT_LOGIN_WINDOW`.
+- Login handler sets `csrf_token` cookie on successful authentication.
+- OpenAPI `CSRFTokenParam`, `TooManyRequests` response, `429` on login,
+  `403` on register.
+- Unit and router integration tests cover all three features.
+- Implementation notes are in `docs/task-8-security.md`.
+
 ## Queued after this pipeline
 
-- CSRF, login/capture rate limiting, and the registration-disable switch.
 - Email delivery provider and cleanup job for idempotency keys.
 - React/TypeScript frontend and CLI (`cmd/track`).

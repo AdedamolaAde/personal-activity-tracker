@@ -6,8 +6,10 @@ import (
 
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/csrf"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/idempotency"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/ratelimit"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/go-chi/chi/v5"
 )
@@ -22,6 +24,7 @@ func newRouter(
 	projectHandler *tracker.ProjectHandler,
 	companyHandler *tracker.CompanyHandler,
 	idempotencyService *idempotency.Service,
+	loginLimiter *ratelimit.Limiter,
 ) http.Handler {
 	logger := api.logger
 	if logger == nil {
@@ -62,8 +65,11 @@ func newRouter(
 
 	// Public authentication routes.
 	router.Route("/api/v1/auth", func(r chi.Router) {
+		r.With(ratelimit.Middleware(
+			loginLimiter,
+			func(r *http.Request) string { return "login:" + ratelimit.ClientIP(r) },
+		)).Post("/login", authHandler.Login)
 		r.Post("/register", authHandler.Register)
-		r.Post("/login", authHandler.Login)
 	})
 
 	// Session-authenticated routes.
@@ -72,6 +78,7 @@ func newRouter(
 			return auth.AuthMiddleware(sessionService, next)
 		})
 		r.Use(idempotency.Middleware(idempotencyService))
+		r.Use(csrf.Middleware())
 
 		r.Post("/api/v1/auth/logout", authHandler.Logout)
 

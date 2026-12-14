@@ -11,6 +11,7 @@ import (
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/auth"
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/idempotency"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/ratelimit"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -1051,6 +1052,8 @@ func newIntegrationTestEnvironment(
 	reminderService := tracker.NewReminderService(reminderRepo)
 	reminderHandler := tracker.NewReminderHandler(reminderService)
 
+	loginLimiter := ratelimit.NewLimiter(100, time.Minute)
+
 	router := newRouter(
 		&APIServer{},
 		authHandler,
@@ -1061,6 +1064,7 @@ func newIntegrationTestEnvironment(
 		projectHandler,
 		companyHandler,
 		idempotencyService,
+		loginLimiter,
 	)
 
 	return &integrationTestEnvironment{

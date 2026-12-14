@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/apiresponse"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/csrf"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -108,6 +111,9 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, ErrEmailAlreadyExists):
 			writeError(w, r, http.StatusConflict, "email already registered")
 
+		case errors.Is(err, ErrRegistrationDisabled):
+			writeError(w, r, http.StatusForbidden, "registration is disabled")
+
 		default:
 			writeError(w, r, http.StatusInternalServerError, "registration failed")
 		}
@@ -166,6 +172,25 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   h.secureCookies,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  time.Now().Add(defaultSessionExpiry),
+		MaxAge:   int(defaultSessionExpiry.Seconds()),
+	})
+
+	// Set a CSRF token cookie for double-submit cookie protection on
+	// state-changing requests. The cookie is not HttpOnly so clients can read
+	// it and echo it in the X-CSRF-Token header.
+	csrfToken := make([]byte, 32)
+	if _, err := rand.Read(csrfToken); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "login failed")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     csrf.CookieName,
+		Value:    hex.EncodeToString(csrfToken),
+		Path:     "/",
+		HttpOnly: false,
 		Secure:   h.secureCookies,
 		SameSite: http.SameSiteLaxMode,
 		Expires:  time.Now().Add(defaultSessionExpiry),

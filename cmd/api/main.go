@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/idempotency"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/ratelimit"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -59,13 +61,31 @@ func main() {
 		},
 	}
 
-	authService := auth.NewService(api.queries)
+	authService := auth.NewService(
+		api.queries,
+		auth.WithRegistrationEnabled(os.Getenv("REGISTRATION_ENABLED") != "false"),
+	)
 	sessionService := auth.NewSessionService(api.queries)
 	accessTokenService := auth.NewAccessTokenService(api.queries)
 	secureCookies := os.Getenv("COOKIE_SECURE") == "true"
 	// Email delivery stays off until an email provider is configured. The
 	// setting gates both automatic and manually scheduled email reminders.
 	emailDeliveryEnabled := os.Getenv("EMAIL_DELIVERY_ENABLED") == "true"
+
+	// Login rate limiting: default 5 attempts per minute per client IP.
+	loginMaxAttempts := 5
+	if v := os.Getenv("RATE_LIMIT_LOGIN_MAX_ATTEMPTS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			loginMaxAttempts = n
+		}
+	}
+	loginWindow := time.Minute
+	if v := os.Getenv("RATE_LIMIT_LOGIN_WINDOW"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			loginWindow = d
+		}
+	}
+	loginLimiter := ratelimit.NewLimiter(loginMaxAttempts, loginWindow)
 
 	authHandler := auth.NewHandler(
 		authService,
@@ -121,6 +141,7 @@ func main() {
 		projectHandler,
 		companyHandler,
 		idempotencyService,
+		loginLimiter,
 	)
 
 	server := &http.Server{
