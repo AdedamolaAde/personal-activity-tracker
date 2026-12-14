@@ -197,6 +197,7 @@ var allowedAccessTokenScopes = map[string]struct{}{
 	"activities:read":    {},
 	"activities:write":   {},
 	"agenda:read":        {},
+	"insights:read":      {},
 	"applications:read":  {},
 	"applications:write": {},
 	"companies:read":     {},

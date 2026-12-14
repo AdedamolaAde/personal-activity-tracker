@@ -6,9 +6,9 @@ Current state after `a3a8f7d` and `1e93487`:
 
 - Implemented: auth/sessions/tokens, profile settings, applications, tasks,
   activities, reminders, projects, companies, dashboard, agenda, idempotency,
-  observability.
-- Projects, companies, dashboard, and agenda are documented in OpenAPI and
-  covered by handler, router, and PostgreSQL integration tests.
+  insights, observability.
+- Projects, companies, dashboard, agenda, and insights are documented in
+  OpenAPI and covered by handler, router, and PostgreSQL integration tests.
 - Applications validate that a linked `company_id` belongs to the authenticated
   user; cross-tenant IDs return `404`.
 - `EMAIL_DELIVERY_ENABLED` (default `false`) gates the email channel for both
@@ -23,8 +23,9 @@ Current state after `a3a8f7d` and `1e93487`:
 - Mutating endpoints accept an `Idempotency-Key` header for safe retries;
   responses are stored and replayed per `(user, key)`, and key reuse with a
   different body returns `409`.
-- Not implemented yet: insights, import/export, CSRF, rate limiting, the
-  registration switch, email delivery provider, frontend, CLI.
+- Insights expose funnel, heatmap, time in stage, and streaks read models.
+- Not implemented yet: import/export, CSRF, rate limiting, the registration
+  switch, email delivery provider, frontend, CLI.
 
 Each task below is independently shippable. Complete them in order.
 
@@ -209,9 +210,43 @@ Acceptance:
 
 ---
 
+## Task 6 — ✅ Complete: Capture with Idempotency-Key replay protection
+
+**Goal:** support safe retries of mutating requests via client-supplied
+idempotency keys.
+
+Status:
+
+- `sql/queries/idempotency_keys.sql` with `GetIdempotencyKey` and
+  `CreateIdempotencyKey` queries.
+- `internal/idempotency` package with `Service` and HTTP middleware.
+- Middleware captures and replays responses for mutating requests that supply
+  an `Idempotency-Key` header; key reuse with a different body returns 409.
+- Applied to all authenticated mutating routes (POST, PATCH, DELETE).
+- OpenAPI `Idempotency-Key` header documented on all mutating endpoints.
+- Unit, handler/router, and PostgreSQL integration tests cover the module.
+- Implementation notes are in `docs/task-6-idempotency.md`.
+
+## Task 7 — ✅ Complete: Insights — funnel, heatmap, time in stage, streaks
+
+**Goal:** expose read-only analytical views over a user's data.
+
+Status:
+
+- `sql/queries/insights.sql` with `GetFunnel`, `GetHeatmap`,
+  `GetTimeInStage`, and `GetStreaks` queries.
+- `InsightsService` with an `InsightsRepository` interface and four read-only
+  methods.
+- `GET /api/v1/insights/funnel`, `/api/v1/insights/heatmap`,
+  `/api/v1/insights/time-in-stage`, `/api/v1/insights/streaks`.
+- Guarded by the `insights:read` access-token scope.
+- OpenAPI schemas, paths, and tag documented.
+- Unit, handler/router, and PostgreSQL integration tests cover all four
+  endpoints.
+- Implementation notes are in `docs/task-7-insights.md`.
+
 ## Queued after this pipeline
 
-- Insights: funnel, heatmap, time in stage, streaks.
 - CSRF, login/capture rate limiting, and the registration-disable switch.
 - Email delivery provider and cleanup job for idempotency keys.
 - React/TypeScript frontend and CLI (`cmd/track`).

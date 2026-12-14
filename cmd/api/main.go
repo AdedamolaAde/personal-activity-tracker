@@ -89,12 +89,15 @@ func main() {
 	activityService := tracker.NewActivityService(store)
 	readModelService := tracker.NewReadModelService(store)
 
+	insightsService := tracker.NewInsightsService(store)
+
 	trackerHandler := tracker.NewHandler(
 		applicationService,
 		taskService,
 		activityService,
 		readModelService,
 	)
+	trackerHandler.WithInsights(insightsService)
 
 	projectService := tracker.NewProjectService(store)
 	projectHandler := tracker.NewProjectHandler(projectService)

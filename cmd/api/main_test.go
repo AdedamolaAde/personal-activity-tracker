@@ -604,6 +604,49 @@ func (r *integrationCompanyRepository) ArchiveCompany(
 	return 1, nil
 }
 
+type integrationInsightsRepository struct {
+	funnelCalled bool
+
+	timeInStageCalled bool
+
+	streaksCalled bool
+}
+
+func (r *integrationInsightsRepository) GetFunnel(
+	_ context.Context,
+	_ pgtype.UUID,
+) ([]generateddb.GetFunnelRow, error) {
+	r.funnelCalled = true
+	return []generateddb.GetFunnelRow{
+		{Status: "applied", Count: 1},
+	}, nil
+}
+
+func (r *integrationInsightsRepository) GetHeatmap(
+	_ context.Context,
+	_ generateddb.GetHeatmapParams,
+) ([]generateddb.GetHeatmapRow, error) {
+	return []generateddb.GetHeatmapRow{}, nil
+}
+
+func (r *integrationInsightsRepository) GetTimeInStage(
+	_ context.Context,
+	_ pgtype.UUID,
+) ([]generateddb.GetTimeInStageRow, error) {
+	r.timeInStageCalled = true
+	return []generateddb.GetTimeInStageRow{
+		{Status: strPtr("applied"), Transitions: 1, AvgDays: 2.0},
+	}, nil
+}
+
+func (r *integrationInsightsRepository) GetStreaks(
+	_ context.Context,
+	_ pgtype.UUID,
+) ([]generateddb.GetStreaksRow, error) {
+	r.streaksCalled = true
+	return []generateddb.GetStreaksRow{}, nil
+}
+
 type integrationIdempotencyStore struct {
 	getCalled    bool
 	getUserID    pgtype.UUID
@@ -997,11 +1040,14 @@ func newIntegrationTestEnvironment(
 	taskService := tracker.NewTaskService(taskRepo)
 	activityService := tracker.NewActivityService(activityRepo)
 
+	insightsService := tracker.NewInsightsService(&integrationInsightsRepository{})
+
 	trackerHandler := tracker.NewHandler(
 		applicationService,
 		taskService,
 		activityService,
 	)
+	trackerHandler.WithInsights(insightsService)
 	reminderService := tracker.NewReminderService(reminderRepo)
 	reminderHandler := tracker.NewReminderHandler(reminderService)
 
@@ -3066,4 +3112,158 @@ func TestRouterIdempotencyKeyNoKeyPassesThrough(t *testing.T) {
 	if env.idempotencyStore.getCalled || env.idempotencyStore.createCalled {
 		t.Fatal("idempotency store should not be called without a key")
 	}
+}
+
+func TestRouterInsightsFunnelAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"insights:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/insights/funnel",
+		integrationSessionToken,
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+func TestRouterInsightsFunnelRejectsMissingReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"applications:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/insights/funnel",
+		"",
+		integrationAccessToken,
+		"",
+	)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusForbidden,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+func TestRouterInsightsHeatmapAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"insights:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/insights/heatmap?from=2026-12-01T00:00:00Z&to=2026-12-07T23:59:59Z",
+		integrationSessionToken,
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+func TestRouterInsightsHeatmapRejectsInvalidFrom(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"insights:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/insights/heatmap?from=bad&to=2026-12-07T23:59:59Z",
+		integrationSessionToken,
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusBadRequest,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+func TestRouterInsightsTimeInStageAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"insights:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/insights/time-in-stage",
+		integrationSessionToken,
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+func TestRouterInsightsStreaksAcceptsReadScope(t *testing.T) {
+	env := newIntegrationTestEnvironment(
+		t,
+		[]string{"insights:read"},
+	)
+
+	response := performIntegrationRequest(
+		env.router,
+		http.MethodGet,
+		"/api/v1/insights/streaks",
+		integrationSessionToken,
+		"",
+		"",
+	)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"expected status %d, got %d: %s",
+			http.StatusOK,
+			response.Code,
+			response.Body.String(),
+		)
+	}
+}
+
+func strPtr(s string) *string {
+	return &s
 }

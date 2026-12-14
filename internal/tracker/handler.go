@@ -27,6 +27,7 @@ type Handler struct {
 	tasks        *TaskService
 	activities   *ActivityService
 	readModels   *ReadModelService
+	insights     *InsightsService
 }
 
 func NewHandler(
@@ -46,6 +47,11 @@ func NewHandler(
 	}
 
 	return handler
+}
+
+func (h *Handler) WithInsights(insights *InsightsService) *Handler {
+	h.insights = insights
+	return h
 }
 
 func writeSuccess(w http.ResponseWriter, r *http.Request, status int, value any) {
@@ -1316,4 +1322,106 @@ func (h *Handler) ListAgenda(w http.ResponseWriter, r *http.Request) {
 		pageSize,
 		result.Total,
 	)
+}
+
+// -----------------------------------------------------------------------------
+// Insights handlers
+// -----------------------------------------------------------------------------
+
+func (h *Handler) GetFunnel(w http.ResponseWriter, r *http.Request) {
+	if h.insights == nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "insights service unavailable")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	result, err := h.insights.GetFunnel(r.Context(), userID)
+	if err != nil {
+		respondServiceError(w, r, err, "get funnel")
+		return
+	}
+
+	writeSuccess(w, r, http.StatusOK, result)
+}
+
+func (h *Handler) GetHeatmap(w http.ResponseWriter, r *http.Request) {
+	if h.insights == nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "insights service unavailable")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	query := r.URL.Query()
+
+	from, err := parseTime(query.Get("from"))
+	if err != nil {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid from; expected RFC3339 timestamp")
+		return
+	}
+
+	to, err := parseTime(query.Get("to"))
+	if err != nil {
+		writeAPIError(w, r, http.StatusBadRequest, "invalid to; expected RFC3339 timestamp")
+		return
+	}
+
+	result, err := h.insights.GetHeatmap(r.Context(), userID, from.Time, to.Time)
+	if err != nil {
+		respondServiceError(w, r, err, "get heatmap")
+		return
+	}
+
+	writeSuccess(w, r, http.StatusOK, result)
+}
+
+func (h *Handler) GetTimeInStage(w http.ResponseWriter, r *http.Request) {
+	if h.insights == nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "insights service unavailable")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	result, err := h.insights.GetTimeInStage(r.Context(), userID)
+	if err != nil {
+		respondServiceError(w, r, err, "get time in stage")
+		return
+	}
+
+	writeSuccess(w, r, http.StatusOK, result)
+}
+
+func (h *Handler) GetStreaks(w http.ResponseWriter, r *http.Request) {
+	if h.insights == nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "insights service unavailable")
+		return
+	}
+
+	userID, err := userIDFromRequest(r)
+	if err != nil {
+		writeAPIError(w, r, http.StatusInternalServerError, "authentication context missing")
+		return
+	}
+
+	result, err := h.insights.GetStreaks(r.Context(), userID)
+	if err != nil {
+		respondServiceError(w, r, err, "get streaks")
+		return
+	}
+
+	writeSuccess(w, r, http.StatusOK, result)
 }

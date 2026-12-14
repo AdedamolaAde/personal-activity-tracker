@@ -1628,3 +1628,181 @@ func TestCreateApplicationEventHandlerNotFound(t *testing.T) {
 		t.Fatalf("expected status 404, got %d: %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestGetFunnelHandlerSuccess(t *testing.T) {
+	store := &insightsRepoMock{
+		funnelFn: func(context.Context, pgtype.UUID) ([]generateddb.GetFunnelRow, error) {
+			return []generateddb.GetFunnelRow{
+				{Status: "applied", Count: 5},
+				{Status: "interview", Count: 3},
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+	handler.WithInsights(NewInsightsService(store))
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/insights/funnel",
+		"/insights/funnel",
+		"",
+		handler.GetFunnel,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	response := decodeHandlerResponse[FunnelResult](t, recorder)
+	if response.Total != 8 {
+		t.Fatalf("expected total 8, got %d", response.Total)
+	}
+	if len(response.Entries) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(response.Entries))
+	}
+}
+
+func TestGetHeatmapHandlerSuccess(t *testing.T) {
+	store := &insightsRepoMock{
+		heatmapFn: func(context.Context, generateddb.GetHeatmapParams) ([]generateddb.GetHeatmapRow, error) {
+			return []generateddb.GetHeatmapRow{
+				{Day: pgtype.Date{Time: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Valid: true}, ActivityCount: 3},
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+	handler.WithInsights(NewInsightsService(store))
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/insights/heatmap",
+		"/insights/heatmap?from=2026-12-01T00:00:00Z&to=2026-12-07T23:59:59Z",
+		"",
+		handler.GetHeatmap,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	response := decodeHandlerResponse[HeatmapResult](t, recorder)
+	if response.From != "2026-12-01" || response.To != "2026-12-07" {
+		t.Fatalf("unexpected range: %s - %s", response.From, response.To)
+	}
+	if len(response.Entries) != 1 || response.Entries[0].ActivityCount != 3 {
+		t.Fatalf("unexpected entries: %+v", response.Entries)
+	}
+}
+
+func TestGetHeatmapHandlerInvalidFrom(t *testing.T) {
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+	handler.WithInsights(NewInsightsService(&insightsRepoMock{}))
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/insights/heatmap",
+		"/insights/heatmap?from=not-a-date&to=2026-12-07T23:59:59Z",
+		"",
+		handler.GetHeatmap,
+	)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestGetTimeInStageHandlerSuccess(t *testing.T) {
+	store := &insightsRepoMock{
+		timeInStageFn: func(context.Context, pgtype.UUID) ([]generateddb.GetTimeInStageRow, error) {
+			return []generateddb.GetTimeInStageRow{
+				{Status: strPtr("applied"), Transitions: 5, AvgDays: 3.5},
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+	handler.WithInsights(NewInsightsService(store))
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/insights/time-in-stage",
+		"/insights/time-in-stage",
+		"",
+		handler.GetTimeInStage,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	response := decodeHandlerResponse[TimeInStageResult](t, recorder)
+	if len(response.Entries) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(response.Entries))
+	}
+	if response.Entries[0].Status != "applied" || response.Entries[0].AvgDays != 3.5 {
+		t.Fatalf("unexpected entry: %+v", response.Entries[0])
+	}
+}
+
+func TestGetStreaksHandlerSuccess(t *testing.T) {
+	day1 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+
+	store := &insightsRepoMock{
+		streaksFn: func(context.Context, pgtype.UUID) ([]generateddb.GetStreaksRow, error) {
+			return []generateddb.GetStreaksRow{
+				{Length: 2, StartDate: pgtype.Date{Time: day1, Valid: true}, EndDate: pgtype.Date{Time: day2, Valid: true}},
+			}, nil
+		},
+	}
+
+	handler := NewHandler(
+		NewApplicationService(&applicationRepoMock{}),
+		NewTaskService(&taskRepoMock{}),
+		NewActivityService(&activityRepoMock{}),
+	)
+	handler.WithInsights(NewInsightsService(store))
+
+	recorder := performAuthenticatedHandlerRequest(
+		t,
+		http.MethodGet,
+		"/insights/streaks",
+		"/insights/streaks",
+		"",
+		handler.GetStreaks,
+	)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	response := decodeHandlerResponse[StreaksResult](t, recorder)
+	if len(response.Entries) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(response.Entries))
+	}
+	if response.Entries[0].Length != 2 || response.Entries[0].StartDate != "2026-12-01" {
+		t.Fatalf("unexpected entry: %+v", response.Entries[0])
+	}
+}

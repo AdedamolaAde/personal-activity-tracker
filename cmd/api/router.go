@@ -123,6 +123,23 @@ func newRouter(
 			return auth.RequireScope("agenda:read", next)
 		}).Get("/api/v1/agenda", trackerHandler.ListAgenda)
 
+		// Insights.
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("insights:read", next)
+		}).Get("/api/v1/insights/funnel", trackerHandler.GetFunnel)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("insights:read", next)
+		}).Get("/api/v1/insights/heatmap", trackerHandler.GetHeatmap)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("insights:read", next)
+		}).Get("/api/v1/insights/time-in-stage", trackerHandler.GetTimeInStage)
+
+		r.With(func(next http.Handler) http.Handler {
+			return auth.RequireScope("insights:read", next)
+		}).Get("/api/v1/insights/streaks", trackerHandler.GetStreaks)
+
 		// Applications.
 		r.With(func(next http.Handler) http.Handler {
 			return auth.RequireScope("applications:read", next)

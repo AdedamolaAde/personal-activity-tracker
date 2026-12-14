@@ -32,6 +32,8 @@ tags:
     description: Completed or logged work history
   - name: Reminders
     description: Deadline reminders, the in-app inbox, and reminder scheduling
+  - name: Insights
+    description: "Read-only analytical views: funnel, heatmap, time in stage, streaks"
 
 components:
   securitySchemes:
@@ -237,6 +239,9 @@ components:
         - companies:write
         - activities:read
         - activities:write
+        - agenda:read
+        - dashboard:read
+        - insights:read
         - reminders:read
         - reminders:write
 
@@ -743,6 +748,155 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/ApplicationEvent"
+
+    FunnelEntry:
+      type: object
+      required:
+        - status
+        - count
+      properties:
+        status:
+          type: string
+        count:
+          type: integer
+          format: int64
+
+    FunnelResult:
+      type: object
+      required:
+        - entries
+        - total
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/FunnelEntry"
+        total:
+          type: integer
+          format: int64
+
+    HeatmapEntry:
+      type: object
+      required:
+        - day
+        - activity_count
+      properties:
+        day:
+          type: string
+        activity_count:
+          type: integer
+          format: int64
+
+    HeatmapResult:
+      type: object
+      required:
+        - from
+        - to
+        - entries
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeatmapEntry"
+
+    TimeInStageEntry:
+      type: object
+      required:
+        - status
+        - transitions
+        - avg_days
+      properties:
+        status:
+          type: string
+        transitions:
+          type: integer
+          format: int64
+        avg_days:
+          type: number
+          format: double
+
+    TimeInStageResult:
+      type: object
+      required:
+        - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/TimeInStageEntry"
+
+    StreakEntry:
+      type: object
+      required:
+        - length
+        - start_date
+        - end_date
+      properties:
+        length:
+          type: integer
+          format: int64
+        start_date:
+          type: string
+        end_date:
+          type: string
+
+    StreaksResult:
+      type: object
+      required:
+        - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/StreakEntry"
+
+    FunnelResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/FunnelResult"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    HeatmapResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/HeatmapResult"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    TimeInStageResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/TimeInStageResult"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    StreaksResponse:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          $ref: "#/components/schemas/StreaksResult"
+        meta:
+          $ref: "#/components/schemas/Meta"
 
     TaskStatus:
       type: string
@@ -2283,6 +2437,117 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/insights/funnel:
+    get:
+      tags: [Insights]
+      summary: Application funnel by status (`insights:read` for Bearer tokens)
+      description: >-
+        Returns the count of non-archived applications grouped by status,
+        ordered by count descending.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Application funnel distribution.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FunnelResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/insights/heatmap:
+    get:
+      tags: [Insights]
+      summary: Activity heatmap by day (`insights:read` for Bearer tokens)
+      description: >-
+        Returns the count of logged activities per day over a time range.
+        `from` and `to` are inclusive RFC3339 timestamps.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Activity counts per day.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HeatmapResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/insights/time-in-stage:
+    get:
+      tags: [Insights]
+      summary: Average time in each application status (`insights:read` for Bearer tokens)
+      description: >-
+        Returns the average number of days spent in each application status
+        before transitioning away, based on status_changed events.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Average time in stage per status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeInStageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/insights/streaks:
+    get:
+      tags: [Insights]
+      summary: Longest streaks of consecutive activity days (`insights:read` for Bearer tokens)
+      description: >-
+        Returns up to 10 streaks of consecutive days with recorded activity,
+        ordered by length descending.
+      security:
+        - SessionCookie: []
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Longest activity streaks.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreaksResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
 
