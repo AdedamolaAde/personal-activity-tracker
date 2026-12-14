@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/database"
 	generateddb "github.com/AdedamolaAde/personal-activity-tracker/internal/database/db"
+	"github.com/AdedamolaAde/personal-activity-tracker/internal/email"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/observability"
 	"github.com/AdedamolaAde/personal-activity-tracker/internal/tracker"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,7 +41,10 @@ func main() {
 	metrics := observability.NewMetrics()
 
 	reminderService := tracker.NewReminderService(tracker.NewStore(generateddb.New(pool)))
-	deliverer := tracker.NewInAppReminderDeliverer(logger)
+
+	// Build the reminder deliverer. In-app reminders are always available;
+	// email reminders are enabled when SMTP_HOST is configured.
+	deliverer := buildReminderDeliverer(logger, tracker.NewStore(generateddb.New(pool)))
 
 	worker := tracker.NewReminderWorker(
 		reminderService,
@@ -72,6 +77,7 @@ func main() {
 	logger.Info(
 		"reminder worker starting",
 		"metrics_address", metricsAddr,
+		"email_delivery", emailDeliveryConfigured(),
 	)
 
 	worker.Run(ctx)
@@ -82,6 +88,59 @@ func main() {
 	}
 
 	logger.Info("reminder worker stopped")
+}
+
+// buildReminderDeliverer returns a deliverer that handles in-app reminders
+// and, when SMTP is configured, email reminders.
+func buildReminderDeliverer(
+	logger *slog.Logger,
+	store *tracker.Store,
+) tracker.ReminderDeliverer {
+	inApp := tracker.NewInAppReminderDeliverer(logger)
+
+	smtpHost := os.Getenv("SMTP_HOST")
+	if smtpHost == "" {
+		logger.Info(
+			"email delivery not configured; SMTP_HOST not set",
+		)
+		return inApp
+	}
+
+	smtpPort := 25
+	if v := os.Getenv("SMTP_PORT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			smtpPort = n
+		}
+	}
+
+	provider := email.NewSMTPProvider(
+		smtpHost,
+		smtpPort,
+		os.Getenv("SMTP_USERNAME"),
+		os.Getenv("SMTP_PASSWORD"),
+		os.Getenv("SMTP_FROM"),
+	)
+
+	emailDeliverer := tracker.NewEmailReminderDeliverer(
+		provider,
+		os.Getenv("SMTP_FROM"),
+		store,
+		logger,
+	)
+
+	logger.Info(
+		"email delivery configured",
+		"smtp_host", smtpHost,
+		"smtp_port", smtpPort,
+		"from", os.Getenv("SMTP_FROM"),
+	)
+
+	return tracker.NewChannelDeliverer(inApp, emailDeliverer)
+}
+
+// emailDeliveryConfigured reports whether SMTP_HOST is set.
+func emailDeliveryConfigured() bool {
+	return os.Getenv("SMTP_HOST") != ""
 }
 
 func newMetricsServer(

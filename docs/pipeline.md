@@ -6,13 +6,16 @@ Current state after `a3a8f7d` and `1e93487`:
 
 - Implemented: auth/sessions/tokens, profile settings, applications, tasks,
   activities, reminders, projects, companies, dashboard, agenda, idempotency,
-  insights, CSRF, rate limiting, registration-disable, observability.
+  insights, CSRF, rate limiting, registration-disable, email delivery,
+  observability.
 - Projects, companies, dashboard, agenda, and insights are documented in
   OpenAPI and covered by handler, router, and PostgreSQL integration tests.
 - Applications validate that a linked `company_id` belongs to the authenticated
   user; cross-tenant IDs return `404`.
 - `EMAIL_DELIVERY_ENABLED` (default `false`) gates the email channel for both
   manually scheduled and automatically generated reminders.
+- Email reminders are delivered via SMTP when `SMTP_HOST` is configured on the
+  worker; otherwise they remain pending.
 - The API uses the shared `data`/`meta` and `error` envelopes, with request IDs
   and pagination metadata on every list response.
 - Application, task, and project updates use `PATCH` with partial bodies,
@@ -270,7 +273,24 @@ Status:
 - Unit and router integration tests cover all three features.
 - Implementation notes are in `docs/task-8-security.md`.
 
+## Task 9 — ✅ Complete: Email delivery provider
+
+**Goal:** deliver email reminders via SMTP.
+
+Status:
+
+- `internal/email` package with `Provider` interface, `Message` struct, and
+  `SMTPProvider` implementation.
+- `EmailReminderDeliverer` implements `ReminderDeliverer`: looks up the
+  reminder owner's email and sends the reminder through an email provider.
+- `ChannelDeliverer` routes reminders by channel: `email` to the email
+  deliverer, everything else to the in-app deliverer.
+- Worker reads `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
+  `SMTP_FROM`; when `SMTP_HOST` is set, email reminders are delivered.
+- Unit tests for the provider, deliverer, and channel routing.
+- Implementation notes are in `docs/task-9-email-delivery.md`.
+
 ## Queued after this pipeline
 
-- Email delivery provider and cleanup job for idempotency keys.
+- Cleanup job for idempotency keys.
 - React/TypeScript frontend and CLI (`cmd/track`).

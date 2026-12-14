@@ -13,6 +13,14 @@ The API and worker read configuration from environment variables.
 | `LOG_LEVEL` | `info` | Structured log level (`debug`, `info`, `warn`, `error`). |
 | `COOKIE_SECURE` | `false` | Set `true` to mark session cookies `Secure` behind HTTPS. |
 | `EMAIL_DELIVERY_ENABLED` | `false` | Allow reminders to use the `email` channel. Leave `false` until an email provider is configured. |
+| `REGISTRATION_ENABLED` | `true` | Set to `false` to reject new user registrations with `403`. |
+| `RATE_LIMIT_LOGIN_MAX_ATTEMPTS` | `5` | Max login attempts per window per client IP. |
+| `RATE_LIMIT_LOGIN_WINDOW` | `1m` | Fixed-window duration for login rate limiting. |
+| `SMTP_HOST` | empty | SMTP server host. When set, email reminders are delivered via SMTP. |
+| `SMTP_PORT` | `25` | SMTP server port. |
+| `SMTP_USERNAME` | empty | SMTP username (plain auth). Empty disables auth. |
+| `SMTP_PASSWORD` | empty | SMTP password (plain auth). Empty disables auth. |
+| `SMTP_FROM` | empty | From address for outgoing email. |
 | `WORKER_METRICS_ADDR` | `:9091` | Worker metrics and health server address. |
 
 ### Email reminders
@@ -21,6 +29,19 @@ The API and worker read configuration from environment variables.
 and automatically generated reminders. When it is `false`, automatically
 generated reminders use `in_app` even if a user has `email_reminders` enabled,
 and manual scheduling with `channel: email` returns a validation error.
+
+To deliver email reminders, configure SMTP on the worker:
+
+```sh
+SMTP_HOST=smtp.example.com SMTP_PORT=587 \
+  SMTP_USERNAME=user SMTP_PASSWORD=pass \
+  SMTP_FROM=noreply@example.com \
+  go run ./cmd/worker
+```
+
+When `SMTP_HOST` is not set, the worker only delivers in-app reminders and
+email reminders remain pending until the channel is changed or the worker is
+restarted with SMTP configured.
 
 ## API responses
 
