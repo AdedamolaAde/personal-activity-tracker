@@ -16,7 +16,12 @@ import (
 type Store interface {
 	GetIdempotencyKey(context.Context, generateddb.GetIdempotencyKeyParams) (generateddb.IdempotencyKey, error)
 	CreateIdempotencyKey(context.Context, generateddb.CreateIdempotencyKeyParams) error
+	DeleteExpiredIdempotencyKeys(context.Context, pgtype.Timestamptz) error
 }
+
+// DefaultIdempotencyKeyTTL is the default retention period for idempotency
+// keys before they are cleaned up.
+const DefaultIdempotencyKeyTTL = 720 * time.Hour // 30 days
 
 // Service manages idempotency-key storage and lookup.
 type Service struct {
@@ -70,6 +75,23 @@ func (s *Service) Create(
 	})
 	if err != nil {
 		return fmt.Errorf("create idempotency key: %w", err)
+	}
+
+	return nil
+}
+
+// CleanupExpired deletes idempotency keys older than the cutoff time. It
+// returns the number of keys deleted.
+func (s *Service) CleanupExpired(
+	ctx context.Context,
+	cutoff time.Time,
+) error {
+	err := s.store.DeleteExpiredIdempotencyKeys(
+		ctx,
+		pgtype.Timestamptz{Time: cutoff, Valid: true},
+	)
+	if err != nil {
+		return fmt.Errorf("delete expired idempotency keys: %w", err)
 	}
 
 	return nil

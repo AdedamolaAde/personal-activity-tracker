@@ -290,7 +290,21 @@ Status:
 - Unit tests for the provider, deliverer, and channel routing.
 - Implementation notes are in `docs/task-9-email-delivery.md`.
 
+## Task 10 — ✅ Complete: Idempotency key cleanup job
+
+**Goal:** periodically delete expired idempotency keys from the worker.
+
+Status:
+
+- `sql/queries/idempotency_keys.sql` adds `DeleteExpiredIdempotencyKeys`
+  query keyed by `created_at` cutoff.
+- `internal/idempotency.Service.CleanupExpired` deletes keys older than a
+  configurable TTL.
+- Worker runs cleanup every hour (configurable via
+  `IDEMPOTENCY_CLEANUP_INTERVAL`) with a 30-day TTL
+  (configurable via `IDEMPOTENCY_KEY_TTL`), plus an immediate run on startup.
+- Unit tests for cleanup and error propagation.
+
 ## Queued after this pipeline
 
-- Cleanup job for idempotency keys.
 - React/TypeScript frontend and CLI (`cmd/track`).

@@ -686,6 +686,13 @@ func (s *integrationIdempotencyStore) CreateIdempotencyKey(
 	return nil
 }
 
+func (s *integrationIdempotencyStore) DeleteExpiredIdempotencyKeys(
+	_ context.Context,
+	_ pgtype.Timestamptz,
+) error {
+	return nil
+}
+
 type integrationReminderRepository struct {
 	listCalled     bool
 	listUserID     pgtype.UUID

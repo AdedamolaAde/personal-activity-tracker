@@ -36,6 +36,7 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateTask(ctx context.Context, arg CreateTaskParams) (CreateTaskRow, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteExpiredIdempotencyKeys(ctx context.Context, cutoff pgtype.Timestamptz) error
 	DeleteSession(ctx context.Context, id pgtype.UUID) error
 	DeleteSessionForUser(ctx context.Context, arg DeleteSessionForUserParams) (int64, error)
 	GetAccessTokenByHash(ctx context.Context, tokenHash string) (AccessToken, error)

@@ -16,6 +16,7 @@ import (
 type middlewareStoreMock struct {
 	getFn        func(context.Context, generateddb.GetIdempotencyKeyParams) (generateddb.IdempotencyKey, error)
 	createFn     func(context.Context, generateddb.CreateIdempotencyKeyParams) error
+	deleteFn     func(context.Context, pgtype.Timestamptz) error
 	createCalled bool
 	lastKey      string
 	lastStatus   int
@@ -45,6 +46,16 @@ func (m *middlewareStoreMock) CreateIdempotencyKey(
 	m.lastBody = p.ResponseBody
 	if m.createFn != nil {
 		return m.createFn(ctx, p)
+	}
+	return nil
+}
+
+func (m *middlewareStoreMock) DeleteExpiredIdempotencyKeys(
+	ctx context.Context,
+	cutoff pgtype.Timestamptz,
+) error {
+	if m.deleteFn != nil {
+		return m.deleteFn(ctx, cutoff)
 	}
 	return nil
 }

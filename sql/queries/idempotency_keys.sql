@@ -22,3 +22,7 @@ VALUES (
     sqlc.narg(response_body)::jsonb,
     sqlc.arg(created_at)
 );
+
+-- name: DeleteExpiredIdempotencyKeys :exec
+DELETE FROM idempotency_keys
+WHERE created_at < sqlc.arg(cutoff);

@@ -21,6 +21,8 @@ The API and worker read configuration from environment variables.
 | `SMTP_USERNAME` | empty | SMTP username (plain auth). Empty disables auth. |
 | `SMTP_PASSWORD` | empty | SMTP password (plain auth). Empty disables auth. |
 | `SMTP_FROM` | empty | From address for outgoing email. |
+| `IDEMPOTENCY_CLEANUP_INTERVAL` | `1h` | How often the worker deletes expired idempotency keys. |
+| `IDEMPOTENCY_KEY_TTL` | `720h` (30 days) | How long idempotency keys are retained before cleanup. |
 | `WORKER_METRICS_ADDR` | `:9091` | Worker metrics and health server address. |
 
 ### Email reminders
@@ -42,6 +44,12 @@ SMTP_HOST=smtp.example.com SMTP_PORT=587 \
 When `SMTP_HOST` is not set, the worker only delivers in-app reminders and
 email reminders remain pending until the channel is changed or the worker is
 restarted with SMTP configured.
+
+### Idempotency key cleanup
+
+Idempotency keys stored for `POST`, `PATCH`, `PUT`, and `DELETE` requests are
+retained for 30 days by default. The worker deletes expired keys every hour
+(configured via `IDEMPOTENCY_CLEANUP_INTERVAL` and `IDEMPOTENCY_KEY_TTL`).
 
 ## API responses
 

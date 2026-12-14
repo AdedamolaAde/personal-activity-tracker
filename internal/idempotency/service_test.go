@@ -13,8 +13,11 @@ import (
 )
 
 type idempotencyStoreMock struct {
-	getFn    func(context.Context, generateddb.GetIdempotencyKeyParams) (generateddb.IdempotencyKey, error)
-	createFn func(context.Context, generateddb.CreateIdempotencyKeyParams) error
+	getFn        func(context.Context, generateddb.GetIdempotencyKeyParams) (generateddb.IdempotencyKey, error)
+	createFn     func(context.Context, generateddb.CreateIdempotencyKeyParams) error
+	deleteFn     func(context.Context, pgtype.Timestamptz) error
+	deleteCutoff time.Time
+	deleteCalled bool
 }
 
 func (m *idempotencyStoreMock) GetIdempotencyKey(
@@ -33,6 +36,18 @@ func (m *idempotencyStoreMock) CreateIdempotencyKey(
 ) error {
 	if m.createFn != nil {
 		return m.createFn(ctx, p)
+	}
+	return nil
+}
+
+func (m *idempotencyStoreMock) DeleteExpiredIdempotencyKeys(
+	ctx context.Context,
+	cutoff pgtype.Timestamptz,
+) error {
+	m.deleteCalled = true
+	m.deleteCutoff = cutoff.Time
+	if m.deleteFn != nil {
+		return m.deleteFn(ctx, cutoff)
 	}
 	return nil
 }
@@ -135,6 +150,36 @@ func TestServiceCreatePropagatesError(t *testing.T) {
 		[]byte(`{}`),
 	)
 	if err == nil || !strings.Contains(err.Error(), "insert failed") {
+		t.Fatalf("expected wrapped error, got %v", err)
+	}
+}
+
+func TestServiceCleanupExpired(t *testing.T) {
+	svc := NewService(&idempotencyStoreMock{
+		deleteFn: func(ctx context.Context, cutoff pgtype.Timestamptz) error {
+			if !cutoff.Valid {
+				t.Fatal("expected valid cutoff time")
+			}
+			return nil
+		},
+	})
+
+	cutoff := time.Now().Add(-24 * time.Hour)
+	err := svc.CleanupExpired(context.Background(), cutoff)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+}
+
+func TestServiceCleanupExpiredPropagatesError(t *testing.T) {
+	svc := NewService(&idempotencyStoreMock{
+		deleteFn: func(context.Context, pgtype.Timestamptz) error {
+			return errors.New("delete failed")
+		},
+	})
+
+	err := svc.CleanupExpired(context.Background(), time.Now())
+	if err == nil || !strings.Contains(err.Error(), "delete failed") {
 		t.Fatalf("expected wrapped error, got %v", err)
 	}
 }
