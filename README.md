@@ -112,6 +112,64 @@ Content-Type: application/json
 Successful updates return the new version in both the response body and the
 `ETag` header, for example `ETag: "5"`.
 
+## Web frontend
+
+The React and TypeScript frontend lives in `frontend/`. Start the API with a
+configured `DATABASE_URL`, then run the frontend in a second terminal:
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Vite proxies `/api` requests to `http://localhost:8080` by default. Set
+`API_PROXY_TARGET` when the API is listening elsewhere. The initial frontend
+includes session sign-in and registration, an API-backed dashboard and insights
+view, paginated lists for tracker records, task completion, and quick creation
+of tasks, activities, and task reminders.
+
+## Go CLI
+
+The `track` CLI calls the API directly and prints the API's JSON response,
+including pagination metadata. Configure the API URL and a personal access
+token through environment variables:
+
+```sh
+export TRACKER_API_URL=http://localhost:8080
+export TRACKER_TOKEN=your_personal_access_token
+go run ./cmd/track list applications --limit 20 --offset 0 --filter status=applied
+go run ./cmd/track get tasks TASK_ID
+go run ./cmd/track create applications --file application.json
+go run ./cmd/track update tasks TASK_ID --data '{"status":"done"}'
+go run ./cmd/track delete applications APPLICATION_ID
+```
+
+Resources supported by the CRUD commands are `applications`, `tasks`,
+`activities`, `companies`, `projects`, and `reminders`. `profile` is available
+with `track get profile`. Create and update bodies may be supplied as JSON with
+`--data`, or read from a file with `--file` (`-` reads standard input). List
+filters use the query parameter names documented by the API; pagination uses
+`limit` and `offset`. Use `track request METHOD /api/v1/path` for endpoints
+outside the resource shortcuts, such as agenda, insights, application events,
+and reminder scheduling.
+
+To create a personal access token without using the browser, set
+`TRACKER_EMAIL` and `TRACKER_PASSWORD`, then run:
+
+```sh
+TRACKER_EMAIL=you@example.com TRACKER_PASSWORD='your password' \
+  go run ./cmd/track auth token create \
+  --name personal-cli \
+  --scopes applications:read,applications:write,tasks:read,tasks:write
+```
+
+Token creation logs in using a session cookie and the API's CSRF token flow.
+The new token is displayed only in the creation response; save it as
+`TRACKER_TOKEN` for subsequent commands. Choose only the scopes the CLI needs.
+The API requires `If-Match` on updates, so the CLI first reads the resource's
+current ETag and sends it with the update.
+
 ## Development
 
 ```sh

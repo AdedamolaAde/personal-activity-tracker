@@ -31,7 +31,7 @@ Current state after `a3a8f7d` and `1e93487`:
   protection (`X-CSRF-Token` header matching `csrf_token` cookie).
 - Login is rate limited per client IP (`429` with `Retry-After`).
 - Registration can be disabled with `REGISTRATION_ENABLED=false` (`403`).
-- Not implemented yet: import/export, email delivery provider, frontend, CLI.
+- Not implemented yet: import/export and the remaining frontend workflows.
 
 Each task below is independently shippable. Complete them in order.
 
@@ -307,4 +307,8 @@ Status:
 
 ## Queued after this pipeline
 
-- React/TypeScript frontend and CLI (`cmd/track`).
+- CLI (`cmd/track`) is implemented.
+- React/TypeScript frontend has started with session auth, dashboard and
+  insights views, paginated record lists, and quick task/activity/reminder
+  creation. Remaining frontend work includes full record detail/edit flows.
+- Import/export is still outstanding.
