@@ -1,0 +1,1591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Create — Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&family=Roboto:wght@400;500;700&family=Tinos:wght@400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-app: #f5f7fb;
+      --bg-rail: #ffffff;
+      --bg-panel: #ffffff;
+      --bg-chip: #eef2f9;
+      --bg-selection: #ede9fe;
+      --bg-forest: #ecfeff;
+
+      --ink-primary: #1f2937;
+      --ink-bright: #111827;
+      --ink-muted: #6b7280;
+      --ink-meta: #64748b;
+      --ink-chip: #475569;
+      --ink-rail: #4b5563;
+      --ink-eyebrow: #0d9488;
+
+      --border-panel: #e2e8f0;
+      --border-input: #cbd5e1;
+      --border-subtle: #eef2f6;
+
+      --accent-green: #6366f1;
+      --accent-dot: #8b5cf6;
+      --accent-avatar: #7c3aed;
+      --bar-track: #38bdf8;
+      --clock-hand: #1e293b;
+      --clock-tick: #cbd5e1;
+
+      --badge-applied-fg: #1d4ed8;
+      --badge-applied-bg: #dbeafe;
+      --badge-progress-fg: #6d28d9;
+      --badge-progress-bg: #ede9fe;
+      --badge-done-fg: #0f766e;
+      --badge-done-bg: #ccfbf1;
+      --badge-rejected-fg: #c2410c;
+      --badge-rejected-bg: #ffedd5;
+
+      --pie-1: #3b82f6;
+      --pie-2: #8b5cf6;
+      --pie-3: #f97316;
+      --pie-4: #14b8a6;
+
+      --btn-bg: #6366f1;
+      --btn-bg-hover: #4f46e5;
+      --btn-fg: #ffffff;
+
+      --radius-panel: 9px;
+      --radius-btn: 4px;
+      --radius-chip: 3px;
+
+      --font-serif: 'Tinos', Georgia, serif;
+      --font-sans: 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background-color: var(--bg-app);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: grid;
+      grid-template-columns: 216px 1fr;
+      min-height: 100vh;
+    }
+
+    /* Sidebar Rail */
+    .sidebar {
+      background-color: var(--bg-rail);
+      border-right: 1px solid var(--border-panel);
+      display: flex;
+      flex-direction: column;
+      padding: 20px 14px 18px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      user-select: none;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 2px 10px 22px;
+      text-decoration: none;
+      color: var(--ink-bright);
+    }
+
+    .brand-mark {
+      width: 18px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+
+    .brand-name {
+      font-family: var(--font-serif);
+      font-size: 24px;
+      font-weight: 400;
+      letter-spacing: -0.4px;
+      line-height: 1;
+    }
+
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-section-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: var(--ink-meta);
+      padding: 14px 10px 6px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 8px 10px;
+      border: none;
+      border-radius: var(--radius-btn);
+      background: transparent;
+      color: var(--ink-rail);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 400;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .nav-item svg {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      color: var(--ink-muted);
+      transition: color 150ms ease;
+    }
+
+    .nav-item:hover {
+      background-color: var(--bg-app);
+      color: var(--ink-bright);
+    }
+
+    .nav-item:hover svg {
+      color: var(--ink-primary);
+    }
+
+    .nav-item.active {
+      background-color: var(--bg-selection);
+      color: var(--ink-bright);
+    }
+
+    .nav-item.active svg {
+      color: var(--accent-green);
+    }
+
+    .nav-count {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-meta);
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-left: 6px;
+      padding-right: 4px;
+    }
+
+    .user-chip {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .avatar-dot {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background-color: var(--accent-avatar);
+      color: var(--bg-rail);
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    /* Main Workspace */
+    .main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    /* Top Bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 32px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .search-wrap {
+      position: relative;
+      width: 260px;
+      max-width: 100%;
+    }
+
+    .search-wrap svg {
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 14px;
+      height: 14px;
+      color: var(--ink-muted);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 32px;
+      padding: 0 10px 0 32px;
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-chip);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      outline: none;
+      transition: border-color 150ms ease;
+    }
+
+    .search-input::placeholder {
+      color: var(--ink-muted);
+    }
+
+    .search-input:focus {
+      border-color: var(--accent-green);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 12px;
+      background-color: var(--btn-bg);
+      color: var(--btn-fg);
+      border: none;
+      border-radius: var(--radius-btn);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 150ms ease, transform 100ms ease;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--btn-bg-hover);
+    }
+
+    .btn-primary:active {
+      transform: translateY(1px);
+    }
+
+    .btn-primary svg {
+      width: 14px;
+      height: 14px;
+    }
+
+    /* Page Content */
+    .content {
+      padding: 26px 32px 44px;
+      max-width: 1240px;
+      width: 100%;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .page-title {
+      font-family: var(--font-serif);
+      font-size: 32px;
+      font-weight: 400;
+      letter-spacing: -0.8px;
+      color: var(--ink-bright);
+      line-height: 1.1;
+    }
+
+    .date-stamp {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-meta);
+      letter-spacing: 0.4px;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      border-bottom: 1px solid var(--border-panel);
+      margin-bottom: 24px;
+    }
+
+    .tab-btn {
+      position: relative;
+      padding: 0 0 10px;
+      background: transparent;
+      border: none;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: color 150ms ease;
+    }
+
+    .tab-btn:hover {
+      color: var(--ink-primary);
+    }
+
+    .tab-btn.active {
+      color: var(--ink-bright);
+    }
+
+    .tab-btn.active::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background-color: var(--accent-green);
+      border-radius: 1px;
+    }
+
+    /* Dashboard Grid */
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: 1.08fr 0.92fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .col-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .sub-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    /* Panel */
+    .panel {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-radius: var(--radius-panel);
+      padding: 18px 20px;
+      transition: border-color 200ms ease;
+    }
+
+    .panel:hover {
+      border-color: var(--border-input);
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+
+    .panel-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+
+    .panel-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: var(--accent-dot);
+      flex-shrink: 0;
+    }
+
+    .panel-link {
+      background: none;
+      border: none;
+      color: var(--ink-meta);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      cursor: pointer;
+      transition: color 150ms ease;
+    }
+
+    .panel-link:hover {
+      color: var(--accent-green);
+    }
+
+    /* Pipeline Summary */
+    .pipeline-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+
+    .stat-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 12px 12px;
+      background-color: var(--bg-app);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+    }
+
+    .stat-value {
+      font-family: var(--font-serif);
+      font-size: 28px;
+      line-height: 1;
+      color: var(--ink-bright);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 7px;
+      border-radius: var(--radius-chip);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.2;
+    }
+
+    .badge-applied {
+      color: var(--badge-applied-fg);
+      background-color: var(--badge-applied-bg);
+    }
+
+    .badge-progress {
+      color: var(--badge-progress-fg);
+      background-color: var(--badge-progress-bg);
+    }
+
+    .badge-done {
+      color: var(--badge-done-fg);
+      background-color: var(--badge-done-bg);
+    }
+
+    .badge-rejected {
+      color: var(--badge-rejected-fg);
+      background-color: var(--badge-rejected-bg);
+    }
+
+    /* Tasks & Reminders */
+    .task-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .task-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      cursor: pointer;
+      padding: 4px 0;
+    }
+
+    .task-check {
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      margin-top: 2px;
+      border: 1.5px solid var(--border-input);
+      border-radius: 3px;
+      background: transparent;
+      cursor: pointer;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+
+    .task-check:checked {
+      background-color: var(--accent-green);
+      border-color: var(--accent-green);
+    }
+
+    .task-check:checked::after {
+      content: '';
+      width: 8px;
+      height: 4px;
+      border-left: 1.5px solid var(--bg-rail);
+      border-bottom: 1.5px solid var(--bg-rail);
+      transform: rotate(-45deg) translate(0.5px, -0.5px);
+    }
+
+    .task-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .task-text {
+      font-size: 13px;
+      color: var(--ink-primary);
+      transition: color 150ms ease;
+    }
+
+    .task-item.done .task-text {
+      color: var(--ink-muted);
+      text-decoration: line-through;
+    }
+
+    .task-meta {
+      font-size: 11px;
+      color: var(--ink-meta);
+    }
+
+    /* Last Updated & Reminders */
+    .clock-panel-body {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 14px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .clock-meta-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--ink-meta);
+      margin-bottom: 4px;
+    }
+
+    .clock-time {
+      font-size: 13px;
+      color: var(--ink-primary);
+    }
+
+    .clock-ring {
+      width: 48px;
+      height: 48px;
+      flex-shrink: 0;
+    }
+
+    .reminder-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .reminder-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .reminder-name {
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .reminder-when {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-eyebrow);
+      flex-shrink: 0;
+    }
+
+    /* Companies List */
+    .company-list {
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .company-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .company-info {
+      min-width: 0;
+    }
+
+    .company-name {
+      font-size: 13px;
+      color: var(--ink-primary);
+      font-weight: 400;
+    }
+
+    .company-meta {
+      font-size: 11px;
+      color: var(--ink-meta);
+      margin-top: 1px;
+    }
+
+    .company-bar-wrap {
+      width: 96px;
+      height: 6px;
+      background-color: var(--bg-chip);
+      border-radius: 3px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .company-bar {
+      height: 100%;
+      background-color: var(--bar-track);
+      border-radius: 3px;
+      transition: background-color 200ms ease;
+    }
+
+    .company-row:hover .company-bar {
+      background-color: var(--accent-green);
+    }
+
+    /* Response Rate Pie */
+    .pie-layout {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .pie-svg {
+      width: 124px;
+      height: 124px;
+      flex-shrink: 0;
+    }
+
+    .pie-legend {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--ink-chip);
+    }
+
+    .legend-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend-swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+
+    .legend-pct {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-primary);
+    }
+
+    /* Status Breakdown */
+    .status-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .status-row {
+      display: grid;
+      grid-template-columns: 82px 1fr;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .status-label {
+      font-size: 12px;
+      color: var(--ink-primary);
+    }
+
+    .status-bars {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .s-bar {
+      height: 5px;
+      border-radius: 2px;
+    }
+
+    .s-bar-primary {
+      background-color: var(--pie-1);
+    }
+
+    .s-bar-secondary {
+      background-color: #c4b5fd;
+    }
+
+    /* Projects & Activity Strip */
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .project-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      background-color: var(--bg-chip);
+      border-radius: var(--radius-chip);
+      font-size: 12px;
+      color: var(--ink-primary);
+    }
+
+    .project-pill span {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-eyebrow);
+    }
+
+    /* Secondary Tab Views */
+    .tab-view {
+      display: none;
+    }
+
+    .tab-view.active {
+      display: block;
+      animation: fadeQuiet 220ms ease;
+    }
+
+    @keyframes fadeQuiet {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    /* Activity Feed (for Activity tab) */
+    .activity-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .activity-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 13px 0;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .activity-row:last-child {
+      border-bottom: none;
+    }
+
+    .activity-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .activity-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--ink-eyebrow);
+      background-color: var(--bg-chip);
+      padding: 3px 7px;
+      border-radius: var(--radius-chip);
+      min-width: 86px;
+      text-align: center;
+    }
+
+    .activity-desc {
+      font-size: 13px;
+      color: var(--ink-primary);
+    }
+
+    .activity-time {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-meta);
+      flex-shrink: 0;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: none;
+      place-items: center;
+      z-index: 50;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open {
+      display: grid;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 400px;
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-input);
+      border-radius: 10px;
+      padding: 22px 24px;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.14);
+    }
+
+    .modal-title {
+      font-family: var(--font-serif);
+      font-size: 22px;
+      color: var(--ink-bright);
+      margin-bottom: 16px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .field label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--ink-meta);
+    }
+
+    .field input,
+    .field select {
+      height: 34px;
+      padding: 0 10px;
+      background-color: var(--bg-app);
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-chip);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      outline: none;
+    }
+
+    .field input:focus,
+    .field select:focus {
+      border-color: var(--accent-green);
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .btn-ghost {
+      height: 30px;
+      padding: 0 12px;
+      background: transparent;
+      color: var(--ink-muted);
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-btn);
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .btn-ghost:hover {
+      color: var(--ink-primary);
+    }
+
+    /* Responsive */
+    @media (max-width: 980px) {
+      .app-shell {
+        grid-template-columns: 60px 1fr;
+      }
+
+      .brand-name,
+      .nav-label,
+      .nav-count,
+      .nav-section-label,
+      .user-name {
+        display: none;
+      }
+
+      .sidebar {
+        padding: 18px 10px;
+        align-items: center;
+      }
+
+      .brand {
+        padding: 2px 0 20px;
+      }
+
+      .nav-item {
+        justify-content: center;
+        padding: 9px;
+      }
+
+      .dashboard-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar,
+      .content {
+        padding-left: 18px;
+        padding-right: 18px;
+      }
+
+      .pipeline-row {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      .sub-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .pie-layout {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a href="#dashboard" class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 28" fill="none" aria-hidden="true">
+          <path d="M18.5 6.2A9.5 9.5 0 1 0 18.5 21.8" stroke="#6366f1" stroke-width="5.2" stroke-linecap="round" />
+        </svg>
+        <span class="brand-name">Create</span>
+      </a>
+
+      <nav class="nav-group">
+        <button class="nav-item active" data-nav="dashboard" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <rect x="14" y="14" width="7" height="7" rx="1" />
+          </svg>
+          <span class="nav-label">Dashboard</span>
+        </button>
+
+        <div class="nav-section-label">Records</div>
+
+        <button class="nav-item" data-nav="applications" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="5" />
+            <circle cx="12" cy="12" r="1.5" />
+          </svg>
+          <span class="nav-label">Applications</span>
+          <span class="nav-count">28</span>
+        </button>
+
+        <button class="nav-item" data-nav="companies" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="3" width="16" height="18" rx="1" />
+            <line x1="9" y1="8" x2="9" y2="8.01" />
+            <line x1="15" y1="8" x2="15" y2="8.01" />
+            <line x1="9" y1="12" x2="9" y2="12.01" />
+            <line x1="15" y1="12" x2="15" y2="12.01" />
+            <line x1="9" y1="16" x2="15" y2="16" />
+          </svg>
+          <span class="nav-label">Companies</span>
+          <span class="nav-count">6</span>
+        </button>
+
+        <button class="nav-item" data-nav="projects" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 3v18" />
+            <path d="M5 4h11l-2 4 2 4H5" />
+          </svg>
+          <span class="nav-label">Projects</span>
+          <span class="nav-count">3</span>
+        </button>
+
+        <button class="nav-item" data-nav="tasks" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <polyline points="8.5 12.5 11 15 16 9.5" />
+          </svg>
+          <span class="nav-label">Tasks</span>
+          <span class="nav-count" id="task-nav-count">3</span>
+        </button>
+
+        <button class="nav-item" data-nav="activities" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+          </svg>
+          <span class="nav-label">Activities</span>
+          <span class="nav-count">14</span>
+        </button>
+
+        <button class="nav-item" data-nav="reminders" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          <span class="nav-label">Reminders</span>
+          <span class="nav-count">2</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-chip">
+          <div class="avatar-dot" aria-hidden="true">A</div>
+          <span class="user-name">Alex Rivera</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main">
+      <header class="topbar">
+        <div class="search-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <line x1="20" y1="20" x2="16.65" y2="16.65" />
+          </svg>
+          <input type="search" class="search-input" id="search-input" placeholder="Search companies, tasks…" aria-label="Search dashboard" />
+        </div>
+
+        <div class="topbar-actions">
+          <button class="btn-primary" id="open-modal-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>New Entry</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div class="page-header">
+          <h1 class="page-title">Dashboard</h1>
+          <span class="date-stamp" id="today-stamp">Today, 10:42 AM</span>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" role="tab" aria-selected="true" data-tab="overview" type="button">Overview</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="analytics" type="button">Analytics</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="activity" type="button">Activity</button>
+        </div>
+
+        <!-- OVERVIEW TAB -->
+        <section class="tab-view active" id="view-overview" role="tabpanel">
+          <div class="dashboard-grid">
+            <!-- Left Column -->
+            <div class="col-stack">
+              <!-- Pipeline Summary -->
+              <div class="panel">
+                <div class="panel-head">
+                  <h2 class="panel-title"><span class="panel-dot"></span>Pipeline Summary</h2>
+                  <button class="panel-link" data-switch-tab="analytics" type="button">Analytics &rarr;</button>
+                </div>
+                <div class="pipeline-row">
+                  <div class="stat-cell">
+                    <span class="stat-value" id="stat-applied">28</span>
+                    <span class="badge badge-applied">Applied</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-value" id="stat-progress">8</span>
+                    <span class="badge badge-progress">In Progress</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-value" id="stat-done">3</span>
+                    <span class="badge badge-done">Done</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-value" id="stat-rejected">17</span>
+                    <span class="badge badge-rejected">Rejected</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tasks & Reminders -->
+              <div class="sub-grid">
+                <div class="panel">
+                  <div class="panel-head">
+                    <h2 class="panel-title"><span class="panel-dot"></span>Tasks</h2>
+                  </div>
+                  <div class="task-list" id="task-list">
+                    <label class="task-item">
+                      <input type="checkbox" class="task-check" />
+                      <div class="task-body">
+                        <span class="task-text">Refine Stripe case study</span>
+                        <span class="task-meta">Due today</span>
+                      </div>
+                    </label>
+                    <label class="task-item">
+                      <input type="checkbox" class="task-check" />
+                      <div class="task-body">
+                        <span class="task-text">Prep Framer system design</span>
+                        <span class="task-meta">Tomorrow</span>
+                      </div>
+                    </label>
+                    <label class="task-item">
+                      <input type="checkbox" class="task-check" />
+                      <div class="task-body">
+                        <span class="task-text">Update portfolio README</span>
+                        <span class="task-meta">Thu</span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <div class="panel-head">
+                    <h2 class="panel-title"><span class="panel-dot"></span>Reminders</h2>
+                  </div>
+                  <div class="clock-panel-body">
+                    <div>
+                      <div class="clock-meta-label">Last Updated</div>
+                      <div class="clock-time" id="clock-readout">Today, 10:42 AM</div>
+                    </div>
+                    <svg class="clock-ring" viewBox="0 0 48 48" aria-hidden="true">
+                      <g stroke="#cbd5e1" stroke-width="1.5" stroke-linecap="round">
+                        <line x1="24" y1="4" x2="24" y2="8" />
+                        <line x1="24" y1="40" x2="24" y2="44" />
+                        <line x1="4" y1="24" x2="8" y2="24" />
+                        <line x1="40" y1="24" x2="44" y2="24" />
+                        <line x1="9.9" y1="9.9" x2="12.7" y2="12.7" />
+                        <line x1="35.3" y1="35.3" x2="38.1" y2="38.1" />
+                        <line x1="38.1" y1="9.9" x2="35.3" y2="12.7" />
+                        <line x1="12.7" y1="35.3" x2="9.9" y2="38.1" />
+                      </g>
+                      <line id="clock-hand-hour" x1="24" y1="24" x2="18" y2="16" stroke="#1e293b" stroke-width="1.75" stroke-linecap="round" />
+                      <line id="clock-hand-min" x1="24" y1="24" x2="31" y2="13" stroke="#f97316" stroke-width="1.5" stroke-linecap="round" />
+                      <circle cx="24" cy="24" r="2" fill="#6366f1" />
+                    </svg>
+                  </div>
+                  <div class="reminder-list" id="reminder-list">
+                    <div class="reminder-item">
+                      <span class="reminder-name">Follow up with Linear</span>
+                      <span class="reminder-when">2:00 PM</span>
+                    </div>
+                    <div class="reminder-item">
+                      <span class="reminder-name">Stability AI screen</span>
+                      <span class="reminder-when">Fri 11 AM</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Active Projects -->
+              <div class="panel">
+                <div class="panel-head">
+                  <h2 class="panel-title"><span class="panel-dot"></span>Active Projects</h2>
+                </div>
+                <div class="chip-row">
+                  <div class="project-pill">Design System v2 <span>In Progress</span></div>
+                  <div class="project-pill">Create Tracker <span>Active</span></div>
+                  <div class="project-pill">Portfolio Archive <span>Review</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Column -->
+            <div class="col-stack">
+              <!-- Companies -->
+              <div class="panel">
+                <div class="panel-head">
+                  <h2 class="panel-title"><span class="panel-dot"></span>Companies</h2>
+                  <span class="panel-link">6 tracked</span>
+                </div>
+                <div class="company-list" id="company-list">
+                  <div class="company-row" data-name="stability ai">
+                    <div class="company-info">
+                      <div class="company-name">Stability AI</div>
+                      <div class="company-meta">6 applications · 2 in progress</div>
+                    </div>
+                    <div class="company-bar-wrap"><div class="company-bar" style="width: 88%"></div></div>
+                  </div>
+                  <div class="company-row" data-name="framer">
+                    <div class="company-info">
+                      <div class="company-name">Framer</div>
+                      <div class="company-meta">4 applications · 1 done</div>
+                    </div>
+                    <div class="company-bar-wrap"><div class="company-bar" style="width: 62%"></div></div>
+                  </div>
+                  <div class="company-row" data-name="stripe">
+                    <div class="company-info">
+                      <div class="company-name">Stripe</div>
+                      <div class="company-meta">5 applications · 3 in progress</div>
+                    </div>
+                    <div class="company-bar-wrap"><div class="company-bar" style="width: 76%"></div></div>
+                  </div>
+                  <div class="company-row" data-name="notion">
+                    <div class="company-info">
+                      <div class="company-name">Notion</div>
+                      <div class="company-meta">3 applications · 1 in progress</div>
+                    </div>
+                    <div class="company-bar-wrap"><div class="company-bar" style="width: 48%"></div></div>
+                  </div>
+                  <div class="company-row" data-name="linear">
+                    <div class="company-info">
+                      <div class="company-name">Linear</div>
+                      <div class="company-meta">5 applications · 2 in progress</div>
+                    </div>
+                    <div class="company-bar-wrap"><div class="company-bar" style="width: 74%"></div></div>
+                  </div>
+                  <div class="company-row" data-name="figma">
+                    <div class="company-info">
+                      <div class="company-name">Figma</div>
+                      <div class="company-meta">5 applications · 1 in progress</div>
+                    </div>
+                    <div class="company-bar-wrap"><div class="company-bar" style="width: 72%"></div></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Response Rate -->
+              <div class="panel">
+                <div class="panel-head">
+                  <h2 class="panel-title"><span class="panel-dot"></span>Response Rate</h2>
+                </div>
+                <div class="pie-layout">
+                  <svg class="pie-svg" viewBox="0 0 120 120" role="img" aria-label="Response rate breakdown chart">
+                    <circle cx="60" cy="60" r="44" fill="none" stroke="#3b82f6" stroke-width="20" stroke-dasharray="116 276.5" stroke-dashoffset="0" transform="rotate(-90 60 60)" />
+                    <circle cx="60" cy="60" r="44" fill="none" stroke="#8b5cf6" stroke-width="20" stroke-dasharray="68 276.5" stroke-dashoffset="-116" transform="rotate(-90 60 60)" />
+                    <circle cx="60" cy="60" r="44" fill="none" stroke="#f97316" stroke-width="20" stroke-dasharray="52 276.5" stroke-dashoffset="-184" transform="rotate(-90 60 60)" />
+                    <circle cx="60" cy="60" r="44" fill="none" stroke="#14b8a6" stroke-width="20" stroke-dasharray="40.5 276.5" stroke-dashoffset="-236" transform="rotate(-90 60 60)" />
+                  </svg>
+                  <div class="pie-legend">
+                    <div class="legend-item">
+                      <span class="legend-left"><span class="legend-swatch" style="background: var(--pie-1)"></span>Applied</span>
+                      <span class="legend-pct">42%</span>
+                    </div>
+                    <div class="legend-item">
+                      <span class="legend-left"><span class="legend-swatch" style="background: var(--pie-2)"></span>In Progress</span>
+                      <span class="legend-pct">25%</span>
+                    </div>
+                    <div class="legend-item">
+                      <span class="legend-left"><span class="legend-swatch" style="background: var(--pie-3)"></span>Rejected</span>
+                      <span class="legend-pct">19%</span>
+                    </div>
+                    <div class="legend-item">
+                      <span class="legend-left"><span class="legend-swatch" style="background: var(--pie-4)"></span>Done</span>
+                      <span class="legend-pct">14%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ANALYTICS TAB -->
+        <section class="tab-view" id="view-analytics" role="tabpanel">
+          <div class="dashboard-grid">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title"><span class="panel-dot"></span>Status Breakdown</h2>
+              </div>
+              <div class="status-list">
+                <div class="status-row">
+                  <span class="status-label">Applied</span>
+                  <div class="status-bars">
+                    <div class="s-bar s-bar-primary" style="width: 86%"></div>
+                    <div class="s-bar s-bar-secondary" style="width: 62%"></div>
+                  </div>
+                </div>
+                <div class="status-row">
+                  <span class="status-label">Rejected</span>
+                  <div class="status-bars">
+                    <div class="s-bar s-bar-primary" style="width: 58%"></div>
+                    <div class="s-bar s-bar-secondary" style="width: 44%"></div>
+                  </div>
+                </div>
+                <div class="status-row">
+                  <span class="status-label">In Progress</span>
+                  <div class="status-bars">
+                    <div class="s-bar s-bar-primary" style="width: 42%"></div>
+                    <div class="s-bar s-bar-secondary" style="width: 72%"></div>
+                  </div>
+                </div>
+                <div class="status-row">
+                  <span class="status-label">Completed</span>
+                  <div class="status-bars">
+                    <div class="s-bar s-bar-primary" style="width: 24%"></div>
+                    <div class="s-bar s-bar-secondary" style="width: 34%"></div>
+                  </div>
+                </div>
+                <div class="status-row">
+                  <span class="status-label">On Hold</span>
+                  <div class="status-bars">
+                    <div class="s-bar s-bar-primary" style="width: 18%"></div>
+                    <div class="s-bar s-bar-secondary" style="width: 28%"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title"><span class="panel-dot"></span>Weekly Summary</h2>
+              </div>
+              <div class="pipeline-row" style="grid-template-columns: repeat(2, 1fr);">
+                <div class="stat-cell">
+                  <span class="stat-value">64%</span>
+                  <span class="badge badge-applied">Reply Rate</span>
+                </div>
+                <div class="stat-cell">
+                  <span class="stat-value">4.2d</span>
+                  <span class="badge badge-progress">Avg Response</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ACTIVITY TAB -->
+        <section class="tab-view" id="view-activity" role="tabpanel">
+          <div class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title"><span class="panel-dot"></span>Recent Activities</h2>
+            </div>
+            <div class="activity-list" id="activity-list">
+              <div class="activity-row">
+                <div class="activity-left">
+                  <span class="activity-tag">Application</span>
+                  <span class="activity-desc">Moved Stripe Frontend Engineer to In Progress</span>
+                </div>
+                <span class="activity-time">10:42 AM</span>
+              </div>
+              <div class="activity-row">
+                <div class="activity-left">
+                  <span class="activity-tag">Activity</span>
+                  <span class="activity-desc">Logged notes from Framer design systems talk</span>
+                </div>
+                <span class="activity-time">Yesterday</span>
+              </div>
+              <div class="activity-row">
+                <div class="activity-left">
+                  <span class="activity-tag">Project</span>
+                  <span class="activity-desc">Published Design System v2 token documentation</span>
+                </div>
+                <span class="activity-time">Tue</span>
+              </div>
+              <div class="activity-row">
+                <div class="activity-left">
+                  <span class="activity-tag">Reminder</span>
+                  <span class="activity-desc">Scheduled follow-up with Linear recruiting team</span>
+                </div>
+                <span class="activity-time">Mon</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Quick-Add Modal -->
+  <div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal">
+      <h2 class="modal-title" id="modal-title">New Entry</h2>
+      <form id="new-entry-form">
+        <div class="field">
+          <label for="entry-type">Record Type</label>
+          <select id="entry-type">
+            <option value="task">Task</option>
+            <option value="reminder">Reminder</option>
+            <option value="activity">Activity</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="entry-title">Title</label>
+          <input type="text" id="entry-title" placeholder="e.g. Send thank-you note to Notion" required />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="close-modal-btn">Cancel</button>
+          <button type="submit" class="btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // Tab switching
+      const tabBtns = document.querySelectorAll('.tab-btn');
+      const tabViews = document.querySelectorAll('.tab-view');
+
+      function activateTab(tabName) {
+        tabBtns.forEach(btn => {
+          const isMatch = btn.dataset.tab === tabName;
+          btn.classList.toggle('active', isMatch);
+          btn.setAttribute('aria-selected', String(isMatch));
+        });
+        tabViews.forEach(view => {
+          view.classList.toggle('active', view.id === 'view-' + tabName);
+        });
+      }
+
+      tabBtns.forEach(btn => {
+        btn.addEventListener('click', () => activateTab(btn.dataset.tab));
+      });
+
+      document.querySelectorAll('[data-switch-tab]').forEach(btn => {
+        btn.addEventListener('click', () => activateTab(btn.dataset.switchTab));
+      });
+
+      // Sidebar active state
+      const navItems = document.querySelectorAll('.nav-item');
+      navItems.forEach(item => {
+        item.addEventListener('click', () => {
+          navItems.forEach(n => n.classList.remove('active'));
+          item.classList.add('active');
+          if (item.dataset.nav === 'activities') {
+            activateTab('activity');
+          } else {
+            activateTab('overview');
+          }
+        });
+      });
+
+      // Task checkboxes
+      const taskList = document.getElementById('task-list');
+      const taskNavCount = document.getElementById('task-nav-count');
+
+      function updateTaskCount() {
+        const remaining = taskList.querySelectorAll('.task-check:not(:checked)').length;
+        taskNavCount.textContent = String(remaining);
+      }
+
+      taskList.addEventListener('change', e => {
+        if (e.target.classList.contains('task-check')) {
+          e.target.closest('.task-item').classList.toggle('done', e.target.checked);
+          updateTaskCount();
+        }
+      });
+
+      // Search filter
+      const searchInput = document.getElementById('search-input');
+      searchInput.addEventListener('input', () => {
+        const q = searchInput.value.trim().toLowerCase();
+        document.querySelectorAll('.company-row').forEach(row => {
+          row.style.display = row.dataset.name.includes(q) ? '' : 'none';
+        });
+        document.querySelectorAll('.task-item').forEach(item => {
+          const text = item.querySelector('.task-text').textContent.toLowerCase();
+          item.style.display = text.includes(q) ? '' : 'none';
+        });
+      });
+
+      // Quick-Add Modal
+      const backdrop = document.getElementById('modal-backdrop');
+      const openBtn = document.getElementById('open-modal-btn');
+      const closeBtn = document.getElementById('close-modal-btn');
+      const form = document.getElementById('new-entry-form');
+      const entryTitle = document.getElementById('entry-title');
+      const entryType = document.getElementById('entry-type');
+
+      function closeModal() {
+        backdrop.classList.remove('open');
+        form.reset();
+      }
+
+      openBtn.addEventListener('click', () => {
+        backdrop.classList.add('open');
+        entryTitle.focus();
+      });
+
+      closeBtn.addEventListener('click', closeModal);
+      backdrop.addEventListener('click', e => {
+        if (e.target === backdrop) closeModal();
+      });
+
+      form.addEventListener('submit', e => {
+        e.preventDefault();
+        const title = entryTitle.value.trim();
+        if (!title) return;
+
+        if (entryType.value === 'task') {
+          const label = document.createElement('label');
+          label.className = 'task-item';
+          label.innerHTML = '<input type="checkbox" class="task-check" /><div class="task-body"><span class="task-text"></span><span class="task-meta">Just now</span></div>';
+          label.querySelector('.task-text').textContent = title;
+          taskList.prepend(label);
+          updateTaskCount();
+        } else if (entryType.value === 'reminder') {
+          const row = document.createElement('div');
+          row.className = 'reminder-item';
+          row.innerHTML = '<span class="reminder-name"></span><span class="reminder-when">Today</span>';
+          row.querySelector('.reminder-name').textContent = title;
+          document.getElementById('reminder-list').prepend(row);
+        } else {
+          const row = document.createElement('div');
+          row.className = 'activity-row';
+          row.innerHTML = '<div class="activity-left"><span class="activity-tag">Activity</span><span class="activity-desc"></span></div><span class="activity-time">Just now</span>';
+          row.querySelector('.activity-desc').textContent = title;
+          document.getElementById('activity-list').prepend(row);
+          activateTab('activity');
+        }
+        closeModal();
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -112,6 +112,23 @@ Content-Type: application/json
 Successful updates return the new version in both the response body and the
 `ETag` header, for example `ETag: "5"`.
 
+## Web frontend
+
+The React and TypeScript frontend lives in `frontend/`. Start the API with a
+configured `DATABASE_URL`, then run the frontend in a second terminal:
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Vite proxies `/api` requests to `http://localhost:8080` by default. Set
+`API_PROXY_TARGET` when the API is listening elsewhere. The initial frontend
+includes session sign-in and registration, an API-backed dashboard and insights
+view, paginated lists for tracker records, task completion, and quick creation
+of tasks, activities, and task reminders.
+
 ## Go CLI
 
 The `track` CLI calls the API directly and prints the API's JSON response,
