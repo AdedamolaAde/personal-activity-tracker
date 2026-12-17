@@ -949,6 +949,41 @@ select {
   font-size: 11px;
 }
 
+.password-input-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.password-input-wrap .password-input {
+  width: 100%;
+  padding-right: 42px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 7px;
+  color: #858497;
+  background: transparent;
+  cursor: pointer;
+}
+
+.password-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+
+.password-toggle:active {
+  transform: translateY(-50%) scale(0.96);
+}
+
 .btn-ghost {
   min-height: 36px;
   height: auto;
@@ -1141,6 +1176,7 @@ button {
 @media (hover: hover) and (pointer: fine) {
   .nav-item:hover { color: var(--ink-bright); background: #f8f7fd; }
   .nav-item:hover svg { color: #7466c9; }
+  .password-toggle:hover { color: #6251ca; background: #f5f3ff; }
   .btn-primary:hover { background: var(--btn-bg-hover); }
   .panel:hover { border-color: #e1dfec; }
   .panel-link:hover,.btn-ghost:hover,.text-button:hover { color: #5645bd; }
@@ -1194,6 +1230,7 @@ button {
   .menu-toggle,
   .drawer-close,
   .nav-item,
+  .password-toggle,
   .btn-primary,
   .btn-ghost,
   .icon-button,

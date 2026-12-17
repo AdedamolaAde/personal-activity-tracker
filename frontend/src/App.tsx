@@ -5,6 +5,8 @@ import {
   BuildingOffice,
   CalendarDays,
   Check,
+  Eye,
+  EyeOff,
   File,
   Folder,
   House,
@@ -166,6 +168,9 @@ function LoginScreen({
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordVisible, setPasswordVisible] = useState(false)
+  const [confirmationVisible, setConfirmationVisible] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -175,6 +180,11 @@ function LoginScreen({
     if (creatingAccount && [...password].length < 12) {
       setError('Password must contain at least 12 characters.')
       document.getElementById('password')?.focus()
+      return
+    }
+    if (creatingAccount && password !== confirmPassword) {
+      setError('Passwords do not match.')
+      document.getElementById('confirm-password')?.focus()
       return
     }
 
@@ -239,24 +249,70 @@ function LoginScreen({
           </div>
           <div className="field">
             <label htmlFor="password">Password</label>
-            <input
-              autoComplete={creatingAccount ? 'new-password' : 'current-password'}
-              id="password"
-              onChange={(event) => {
-                setPassword(event.target.value)
-                setError('')
-              }}
-              required
-              type="password"
-              value={password}
-              aria-describedby={creatingAccount ? 'password-hint' : undefined}
-            />
+            <div className="password-input-wrap">
+              <input
+                autoComplete={creatingAccount ? 'new-password' : 'current-password'}
+                className="password-input"
+                id="password"
+                onChange={(event) => {
+                  setPassword(event.target.value)
+                  setError('')
+                }}
+                required
+                type={passwordVisible ? 'text' : 'password'}
+                value={password}
+                aria-describedby={creatingAccount ? 'password-hint' : undefined}
+              />
+              <button
+                aria-controls="password"
+                aria-label={passwordVisible ? 'Hide password' : 'Show password'}
+                aria-pressed={passwordVisible}
+                className="password-toggle"
+                onClick={() => setPasswordVisible(!passwordVisible)}
+                type="button"
+              >
+                {passwordVisible
+                  ? <EyeOff aria-hidden="true" size={18} />
+                  : <Eye aria-hidden="true" size={18} />}
+              </button>
+            </div>
             {creatingAccount && (
               <span className="field-hint" id="password-hint">
                 Use at least 12 characters.
               </span>
             )}
           </div>
+          {creatingAccount && (
+            <div className="field">
+              <label htmlFor="confirm-password">Confirm password</label>
+              <div className="password-input-wrap">
+                <input
+                  autoComplete="new-password"
+                  className="password-input"
+                  id="confirm-password"
+                  onChange={(event) => {
+                    setConfirmPassword(event.target.value)
+                    setError('')
+                  }}
+                  required
+                  type={confirmationVisible ? 'text' : 'password'}
+                  value={confirmPassword}
+                />
+                <button
+                  aria-controls="confirm-password"
+                  aria-label={confirmationVisible ? 'Hide password confirmation' : 'Show password confirmation'}
+                  aria-pressed={confirmationVisible}
+                  className="password-toggle"
+                  onClick={() => setConfirmationVisible(!confirmationVisible)}
+                  type="button"
+                >
+                  {confirmationVisible
+                    ? <EyeOff aria-hidden="true" size={18} />
+                    : <Eye aria-hidden="true" size={18} />}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="modal-actions auth-actions">
             <button className="btn-primary" disabled={busy} type="submit">
               {busy ? 'Please wait…' : creatingAccount ? 'Create account' : 'Sign in'}
@@ -267,6 +323,9 @@ function LoginScreen({
           className="text-button auth-switch"
           onClick={() => {
             setCreatingAccount(!creatingAccount)
+            setConfirmPassword('')
+            setPasswordVisible(false)
+            setConfirmationVisible(false)
             setError('')
           }}
           type="button"
