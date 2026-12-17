@@ -315,8 +315,6 @@ WITH agenda_items AS (
         COALESCE(event.description, '')::text AS description,
         event.occurred_at AS scheduled_at,
         COALESCE(event.to_status::text, '')::text AS status,
-        event.occurred_at AS scheduled_at,
-        event.to_status::text AS status,
         event.application_id,
         NULL::uuid AS task_id,
         NULL::uuid AS project_id,

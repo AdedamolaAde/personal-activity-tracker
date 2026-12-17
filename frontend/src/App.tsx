@@ -1,6 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
+import {
+  Activity as ActivityIcon,
+  BuildingOffice,
+  CalendarDays,
+  Check,
+  File,
+  Folder,
+  House,
+  Menu,
+  Plus,
+  Search,
+  Target,
+} from '@coolicons/react'
+import type { IconComponent } from '@coolicons/react'
+import { Drawer } from '@base-ui/react/drawer'
+import { motion, useReducedMotion } from 'motion/react'
 import type {
+  AgendaItem,
   Activity,
   Company,
   Dashboard,
@@ -16,6 +33,7 @@ import {
   ApiError,
   createActivity,
   createTask,
+  getAgenda,
   getDashboard,
   getFunnel,
   getProfile,
@@ -29,8 +47,9 @@ import {
   scheduleTaskReminder,
   setTaskDone,
 } from './api'
+import { Notification03Icon } from './components/ui/notification-03'
 
-type AppPage = 'dashboard' | ResourceName
+type AppPage = 'dashboard' | 'agenda' | 'drafts' | 'insights' | ResourceName
 type DashboardTab = 'overview' | 'analytics' | 'activity'
 
 const resourceTitles: Record<ResourceName, string> = {
@@ -40,6 +59,10 @@ const resourceTitles: Record<ResourceName, string> = {
   tasks: 'Tasks',
   activities: 'Activities',
   reminders: 'Reminders',
+}
+
+function isResourceName(page: AppPage): page is ResourceName {
+  return Object.hasOwn(resourceTitles, page)
 }
 
 const statusLabels: Record<string, string> = {
@@ -109,86 +132,25 @@ function initials(name: string): string {
     .join('')
 }
 
-function Icon({ name }: { name: string }) {
-  const common = {
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.75,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true as const,
-  }
+const icons: Record<string, IconComponent> = {
+  dashboard: House,
+  agenda: CalendarDays,
+  drafts: File,
+  insights: ActivityIcon,
+  applications: Target,
+  companies: BuildingOffice,
+  projects: Folder,
+  tasks: Check,
+  activities: ActivityIcon,
+  reminders: CalendarDays,
+  menu: Menu,
+  search: Search,
+  plus: Plus,
+}
 
-  switch (name) {
-    case 'dashboard':
-      return (
-        <svg {...common}>
-          <rect x="3" y="3" width="7" height="7" rx="1" />
-          <rect x="14" y="3" width="7" height="7" rx="1" />
-          <rect x="3" y="14" width="7" height="7" rx="1" />
-          <rect x="14" y="14" width="7" height="7" rx="1" />
-        </svg>
-      )
-    case 'applications':
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="12" r="9" />
-          <circle cx="12" cy="12" r="5" />
-          <circle cx="12" cy="12" r="1.5" />
-        </svg>
-      )
-    case 'companies':
-      return (
-        <svg {...common}>
-          <rect x="4" y="3" width="16" height="18" rx="1" />
-          <path d="M9 8h.01M15 8h.01M9 12h.01M15 12h.01M9 16h6" />
-        </svg>
-      )
-    case 'projects':
-      return (
-        <svg {...common}>
-          <path d="M5 3v18M5 4h11l-2 4 2 4H5" />
-        </svg>
-      )
-    case 'tasks':
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="12" r="9" />
-          <polyline points="8.5 12.5 11 15 16 9.5" />
-        </svg>
-      )
-    case 'activities':
-      return (
-        <svg {...common}>
-          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-        </svg>
-      )
-    case 'reminders':
-      return (
-        <svg {...common}>
-          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-        </svg>
-      )
-    case 'search':
-      return (
-        <svg {...common}>
-          <circle cx="11" cy="11" r="7" />
-          <line x1="20" y1="20" x2="16.65" y2="16.65" />
-        </svg>
-      )
-    case 'plus':
-      return (
-        <svg {...common}>
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
-      )
-    default:
-      return null
-  }
+function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  const IconComponent = icons[name]
+  return IconComponent ? <IconComponent aria-hidden="true" size={size} /> : null
 }
 
 function LoginScreen({
@@ -210,6 +172,12 @@ function LoginScreen({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
+    if (creatingAccount && [...password].length < 12) {
+      setError('Password must contain at least 12 characters.')
+      document.getElementById('password')?.focus()
+      return
+    }
+
     setBusy(true)
     try {
       if (creatingAccount) {
@@ -274,12 +242,20 @@ function LoginScreen({
             <input
               autoComplete={creatingAccount ? 'new-password' : 'current-password'}
               id="password"
-              minLength={creatingAccount ? 12 : 1}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => {
+                setPassword(event.target.value)
+                setError('')
+              }}
               required
               type="password"
               value={password}
+              aria-describedby={creatingAccount ? 'password-hint' : undefined}
             />
+            {creatingAccount && (
+              <span className="field-hint" id="password-hint">
+                Use at least 12 characters.
+              </span>
+            )}
           </div>
           <div className="modal-actions auth-actions">
             <button className="btn-primary" disabled={busy} type="submit">
@@ -316,6 +292,7 @@ function App() {
   const [serverError, setServerError] = useState('')
   const [page, setPage] = useState<AppPage>('dashboard')
   const [tab, setTab] = useState<DashboardTab>('overview')
+  const [navigationOpen, setNavigationOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [dashboard, setDashboard] = useState<Dashboard | null>(null)
   const [dashboardTasks, setDashboardTasks] = useState<Task[]>([])
@@ -325,15 +302,19 @@ function App() {
   const [resourcePage, setResourcePage] = useState<Page<ResourceRecord> | null>(null)
   const [resourceOffset, setResourceOffset] = useState(0)
   const [resourceLoading, setResourceLoading] = useState(false)
+  const [agendaPage, setAgendaPage] = useState<Page<AgendaItem> | null>(null)
+  const [agendaLoading, setAgendaLoading] = useState(false)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
   const [modalOpen, setModalOpen] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [entryType, setEntryType] = useState<'task' | 'activity' | 'reminder'>('task')
   const [entryTitle, setEntryTitle] = useState('')
   const [entryDate, setEntryDate] = useState('')
   const [entryActivityType, setEntryActivityType] = useState('other')
   const [entryTaskID, setEntryTaskID] = useState('')
   const [savingEntry, setSavingEntry] = useState(false)
+  const shouldReduceMotion = useReducedMotion()
   const now = useCurrentTime()
 
   const retrySession = useCallback(() => {
@@ -393,9 +374,10 @@ function App() {
   }, [profile, refreshKey])
 
   useEffect(() => {
-    if (!profile || page === 'dashboard') return
+    if (!profile || page === 'dashboard' || page === 'agenda' || page === 'insights') return
     let active = true
-    listResource(page, resourceOffset, search)
+    const resource = page === 'drafts' ? 'applications' : page
+    listResource(resource, resourceOffset, search, page === 'drafts' ? 'saved' : undefined)
       .then((result) => {
         if (active) setResourcePage(result)
       })
@@ -411,7 +393,25 @@ function App() {
   }, [page, profile, resourceOffset, search, refreshKey])
 
   useEffect(() => {
-    if (profile && page === 'dashboard' && tab === 'analytics') {
+    if (!profile || page !== 'agenda') return
+    let active = true
+    getAgenda(resourceOffset)
+      .then((result) => {
+        if (active) setAgendaPage(result)
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : 'Could not load the agenda.')
+      })
+      .finally(() => {
+        if (active) setAgendaLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [page, profile, resourceOffset, refreshKey])
+
+  useEffect(() => {
+    if (profile && (page === 'insights' || (page === 'dashboard' && tab === 'analytics'))) {
       getFunnel()
         .then((result) => setFunnel(result.entries))
         .catch((reason: unknown) => {
@@ -421,13 +421,16 @@ function App() {
   }, [page, profile, tab])
 
   useEffect(() => {
-    if (!modalOpen) return
+    if (!modalOpen && !notificationsOpen) return
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') setModalOpen(false)
+      if (event.key === 'Escape') {
+        setModalOpen(false)
+        setNotificationsOpen(false)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modalOpen])
+  }, [modalOpen, notificationsOpen])
 
   const filteredTasks = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -475,6 +478,7 @@ function App() {
       setEntryTitle('')
       setEntryDate('')
       setEntryTaskID('')
+      if (page === 'agenda') setAgendaLoading(true)
       setRefreshKey((value) => value + 1)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not save this entry.')
@@ -498,13 +502,14 @@ function App() {
 
   function navigate(nextPage: AppPage) {
     setPage(nextPage)
+    setNavigationOpen(false)
+    setNotificationsOpen(false)
     setSearch('')
     setResourceOffset(0)
     setResourcePage(null)
-    if (nextPage !== 'dashboard') {
-      setResourceLoading(true)
-      setError('')
-    }
+    setResourceLoading(nextPage === 'drafts' || isResourceName(nextPage))
+    setAgendaLoading(nextPage === 'agenda')
+    setError('')
     if (nextPage === 'dashboard') setTab('overview')
   }
 
@@ -522,7 +527,8 @@ function App() {
     )
   }
 
-  const counts: Partial<Record<ResourceName, number>> = {
+  const counts: Partial<Record<ResourceName | 'drafts', number>> = {
+    drafts: dashboard?.summary.applications_saved,
     applications: dashboard?.summary.total_applications,
     companies: dashboardCompanies.length,
     projects: dashboard?.summary.active_projects,
@@ -530,144 +536,189 @@ function App() {
     activities: dashboard?.summary.activities_this_week,
     reminders: dashboard?.summary.upcoming_reminders,
   }
+  const pageTitle =
+    page === 'dashboard'
+      ? `Good morning, ${profile.display_name.trim().split(/\s+/)[0] || 'there'}`
+      : page === 'agenda'
+        ? 'Agenda'
+        : page === 'drafts'
+          ? 'Drafts'
+          : page === 'insights'
+            ? 'Insights'
+            : resourceTitles[page]
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar" aria-label="Primary navigation">
-        <a className="brand" href="#dashboard" onClick={(event) => {
-          event.preventDefault()
-          navigate('dashboard')
-        }}>
-          <svg className="brand-mark" viewBox="0 0 24 28" fill="none" aria-hidden="true">
-            <path d="M18.5 6.2A9.5 9.5 0 1 0 18.5 21.8" stroke="#6366f1" strokeWidth="5.2" strokeLinecap="round" />
-          </svg>
-          <span className="brand-name">Activity Tracker</span>
-        </a>
-
-        <nav className="nav-group">
-          <button
-            className={`nav-item${page === 'dashboard' ? ' active' : ''}`}
-            onClick={() => navigate('dashboard')}
-            type="button"
-          >
-            <Icon name="dashboard" />
-            <span className="nav-label">Dashboard</span>
-          </button>
-          <div className="nav-section-label">Records</div>
-          {(Object.keys(resourceTitles) as ResourceName[]).map((resource) => (
-            <button
-              className={`nav-item${page === resource ? ' active' : ''}`}
-              key={resource}
-              onClick={() => navigate(resource)}
-              type="button"
-            >
-              <Icon name={resource} />
-              <span className="nav-label">{resourceTitles[resource]}</span>
-              {counts[resource] !== undefined && (
-                <span className="nav-count">{counts[resource]}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-footer">
-          <div className="user-chip">
-            <div className="avatar-dot" aria-hidden="true">{initials(profile.display_name)}</div>
-            <span className="user-name">{profile.display_name}</span>
-          </div>
-          <button className="text-button sign-out" onClick={handleLogout} type="button">Sign out</button>
-        </div>
-      </aside>
-
+    <Drawer.Root
+      onOpenChange={setNavigationOpen}
+      open={navigationOpen}
+      swipeDirection="left"
+    >
+      <div className="app-shell">
       <div className="main">
         <header className="topbar">
-          <div className="search-wrap">
-            <Icon name="search" />
-            <input
-              aria-label={`Search ${page === 'dashboard' ? 'dashboard' : resourceTitles[page]}`}
-              className="search-input"
-              onChange={(event) => {
-                setSearch(event.target.value)
-                if (page !== 'dashboard') {
-                  setResourceLoading(true)
-                  setError('')
-                }
-              }}
-              placeholder="Search companies, tasks…"
-              type="search"
-              value={search}
-            />
+          <div className="topbar-leading">
+            <Drawer.Trigger aria-label="Open navigation" className="menu-toggle" title="Open navigation">
+              <Icon name="menu" />
+            </Drawer.Trigger>
+            <div className="search-wrap">
+              <Icon name="search" />
+              <input
+                aria-label={`Search ${page === 'dashboard' ? 'dashboard' : page === 'agenda' ? 'agenda' : page === 'drafts' ? 'drafts' : page === 'insights' ? 'insights' : resourceTitles[page]}`}
+                className="search-input"
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  if (page !== 'dashboard' && page !== 'agenda' && page !== 'insights') {
+                    setResourceLoading(true)
+                    setError('')
+                  }
+                }}
+                placeholder="Search this view…"
+                type="search"
+                value={search}
+              />
+            </div>
           </div>
           <div className="topbar-actions">
+            <div className="notification-wrap">
+              <button
+                aria-expanded={notificationsOpen}
+                aria-label="Notifications"
+                className="icon-button notification-button"
+                onClick={() => setNotificationsOpen((open) => !open)}
+                type="button"
+              >
+                <Notification03Icon size={20} />
+                {dashboard?.upcoming_reminders.length ? <span className="notification-dot" /> : null}
+              </button>
+              {notificationsOpen && (
+                <div aria-label="Notifications" className="notification-popover" role="dialog">
+                  <div className="notification-heading">
+                    <strong>Upcoming reminders</strong>
+                    <span>{dashboard?.upcoming_reminders.length ?? 0}</span>
+                  </div>
+                  {dashboard?.upcoming_reminders.length ? (
+                    dashboard.upcoming_reminders.slice(0, 3).map((reminder) => (
+                      <div className="notification-item" key={reminder.id}>
+                        <span className="notification-mark"><Icon name="reminders" size={16} /></span>
+                        <span className="notification-copy">
+                          <strong>{reminder.title}</strong>
+                          <small>{formatDate(reminder.remind_at, true)}</small>
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="empty-copy">You’re all caught up.</p>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="topbar-avatar" aria-hidden="true">{initials(profile.display_name)}</div>
             <button className="btn-primary" onClick={() => setModalOpen(true)} type="button">
               <Icon name="plus" />
-              <span>New Entry</span>
+              <span>New entry</span>
             </button>
           </div>
         </header>
 
         <main className="content">
-          <div className="page-header">
-            <h1 className="page-title">{page === 'dashboard' ? 'Dashboard' : resourceTitles[page]}</h1>
-            <time className="date-stamp" dateTime={now.toISOString()}>
-              {new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(now)}
-            </time>
-          </div>
-
-          {error && (
-            <div className="feedback page-feedback" role="alert">
-              <span>{error}</span>
-              <button className="text-button" onClick={() => setError('')} type="button">Dismiss</button>
-            </div>
-          )}
-
-          {page === 'dashboard' ? (
-            <>
-              <div className="tabs" role="tablist" aria-label="Dashboard sections">
-                {(['overview', 'analytics', 'activity'] as DashboardTab[]).map((item) => (
-                  <button
-                    aria-selected={tab === item}
-                    className={`tab-btn${tab === item ? ' active' : ''}`}
-                    key={item}
-                    onClick={() => setTab(item)}
-                    role="tab"
-                    type="button"
-                  >
-                    {item[0].toUpperCase() + item.slice(1)}
-                  </button>
-                ))}
+          <motion.div
+            animate={{ opacity: 1, y: 0 }}
+            className="view-transition"
+            initial={{ opacity: 0, y: shouldReduceMotion ? 0 : 6 }}
+            key={page}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+          >
+            <div className="page-header">
+              <div className="page-heading-copy">
+                {page === 'dashboard' && <span className="page-eyebrow">YOUR CAREER, IN MOTION</span>}
+                <h1 className="page-title">{pageTitle}</h1>
+                {page === 'dashboard' && (
+                  <p className="page-subtitle">A little progress today adds up to something big.</p>
+                )}
               </div>
-              {!dashboard ? (
-                <section className="panel loading-panel" role="status">Loading dashboard…</section>
-              ) : (
-                <DashboardView
-                  companies={filteredCompanies}
-                  dashboard={dashboard}
-                  funnel={funnel}
-                  onNavigate={navigate}
-                  onTaskDone={handleTaskDone}
-                  projects={dashboardProjects}
-                  tab={tab}
-                  tasks={filteredTasks}
-                  now={now}
-                />
-              )}
-            </>
-          ) : (
-            <ResourceView
-              companies={dashboardCompanies}
-              loading={resourceLoading}
-              offset={resourceOffset}
-              onPageChange={(nextOffset) => {
-                setResourceLoading(true)
-                setError('')
-                setResourceOffset(nextOffset)
-              }}
-              page={resourcePage}
-              query={search}
-              resource={page}
-            />
-          )}
+              <time className="date-stamp" dateTime={now.toISOString()}>
+                <Icon name="reminders" size={16} />
+                {new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(now)}
+              </time>
+            </div>
+
+            {error && (
+              <div className="feedback page-feedback" role="alert">
+                <span>{error}</span>
+                <button className="text-button" onClick={() => setError('')} type="button">Dismiss</button>
+              </div>
+            )}
+
+            {page === 'dashboard' || page === 'insights' ? (
+              <>
+                {page === 'dashboard' && (
+                  <div className="tabs" role="tablist" aria-label="Dashboard sections">
+                    {(['overview', 'analytics', 'activity'] as DashboardTab[]).map((item) => (
+                      <button
+                        aria-selected={tab === item}
+                        className={`tab-btn${tab === item ? ' active' : ''}`}
+                        key={item}
+                        onClick={() => setTab(item)}
+                        role="tab"
+                        type="button"
+                      >
+                        {item[0].toUpperCase() + item.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {!dashboard ? (
+                  <section className="panel loading-panel" role="status">Loading dashboard…</section>
+                ) : (
+                  <motion.div
+                    animate={{ opacity: 1, y: 0 }}
+                    initial={{ opacity: 0, y: shouldReduceMotion ? 0 : 4 }}
+                    key={page === 'insights' ? 'analytics' : tab}
+                    transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                  >
+                    <DashboardView
+                      companies={filteredCompanies}
+                      dashboard={dashboard}
+                      funnel={funnel}
+                      onNavigate={navigate}
+                      onTaskDone={handleTaskDone}
+                      projects={dashboardProjects}
+                      tab={page === 'insights' ? 'analytics' : tab}
+                      tasks={filteredTasks}
+                      now={now}
+                    />
+                  </motion.div>
+                )}
+              </>
+            ) : page === 'agenda' ? (
+              <AgendaView
+                loading={agendaLoading}
+                offset={resourceOffset}
+                onPageChange={(nextOffset) => {
+                  setAgendaLoading(true)
+                  setResourceOffset(nextOffset)
+                }}
+                page={agendaPage}
+                query={search}
+              />
+            ) : (
+              <ResourceView
+                companies={dashboardCompanies}
+                loading={resourceLoading}
+                offset={resourceOffset}
+                onPageChange={(nextOffset) => {
+                  setResourceLoading(true)
+                  setError('')
+                  setResourceOffset(nextOffset)
+                }}
+                page={resourcePage}
+                query={search}
+                resource={page === 'drafts' ? 'applications' : page}
+                title={page === 'drafts' ? 'Draft applications' : undefined}
+                emptyMessage={page === 'drafts' ? 'No saved drafts yet.' : undefined}
+              />
+            )}
+          </motion.div>
         </main>
       </div>
 
@@ -775,7 +826,172 @@ function App() {
           </section>
         </div>
       )}
-    </div>
+      </div>
+      <Drawer.Portal>
+        <Drawer.Backdrop className="nav-backdrop" />
+        <Drawer.Viewport className="nav-drawer-viewport">
+          <Drawer.Popup className="sidebar">
+            <Drawer.Content className="sidebar-content">
+              <Drawer.Title className="visually-hidden">Primary navigation</Drawer.Title>
+              <div className="drawer-heading">
+                <a
+                  className="brand"
+                  href="#dashboard"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    navigate('dashboard')
+                  }}
+                >
+                  <span className="brand-mark" aria-hidden="true">a</span>
+                  <span className="brand-copy">
+                    <span className="brand-name">Activity Tracker</span>
+                    <span className="brand-tagline">YOUR NEXT CHAPTER</span>
+                  </span>
+                </a>
+                <Drawer.Close aria-label="Close navigation" className="drawer-close">Close</Drawer.Close>
+              </div>
+
+              <nav aria-label="Primary navigation" className="nav-group">
+                <div className="nav-section-label">Workspace</div>
+                <NavigationItem currentPage={page} icon="dashboard" label="Overview" onNavigate={navigate} page="dashboard" />
+                <NavigationItem currentPage={page} icon="agenda" label="Agenda" onNavigate={navigate} page="agenda" count={agendaPage?.meta.total} />
+                <NavigationItem currentPage={page} icon="drafts" label="Drafts" onNavigate={navigate} page="drafts" count={counts.drafts} />
+                <NavigationItem currentPage={page} icon="insights" label="Insights" onNavigate={navigate} page="insights" />
+                <div className="nav-section-label">Records</div>
+                {(Object.keys(resourceTitles) as ResourceName[]).map((resource) => (
+                  <NavigationItem
+                    currentPage={page}
+                    icon={resource}
+                    key={resource}
+                    label={resourceTitles[resource]}
+                    onNavigate={navigate}
+                    page={resource}
+                    count={counts[resource]}
+                  />
+                ))}
+              </nav>
+
+              <div className="sidebar-footer">
+                <div className="user-chip">
+                  <div className="avatar-dot" aria-hidden="true">{initials(profile.display_name)}</div>
+                  <span className="user-name">{profile.display_name}</span>
+                </div>
+                <button className="text-button sign-out" onClick={handleLogout} type="button">Sign out</button>
+              </div>
+            </Drawer.Content>
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
+  )
+}
+
+function NavigationItem({
+  currentPage,
+  icon,
+  label,
+  onNavigate,
+  page,
+  count,
+}: {
+  currentPage: AppPage
+  icon: string
+  label: string
+  onNavigate: (page: AppPage) => void
+  page: AppPage
+  count?: number
+}) {
+  const active = currentPage === page
+  return (
+    <button
+      aria-current={active ? 'page' : undefined}
+      className={`nav-item${active ? ' active' : ''}`}
+      onClick={() => onNavigate(page)}
+      type="button"
+    >
+      <Icon name={icon} />
+      <span className="nav-label">{label}</span>
+      {count !== undefined && <span className="nav-count">{count}</span>}
+    </button>
+  )
+}
+
+function AgendaView({
+  page,
+  loading,
+  offset,
+  query,
+  onPageChange,
+}: {
+  page: Page<AgendaItem> | null
+  loading: boolean
+  offset: number
+  query: string
+  onPageChange: (offset: number) => void
+}) {
+  const searchTerm = query.trim().toLowerCase()
+  const items = page?.data.filter((item) =>
+    !searchTerm ||
+    item.title.toLowerCase().includes(searchTerm) ||
+    item.description.toLowerCase().includes(searchTerm),
+  ) ?? []
+  const total = page?.meta.total ?? 0
+  const pageSize = page?.meta.page_size ?? 20
+
+  return (
+    <section className="panel agenda-panel">
+      <div className="panel-head">
+        <h2 className="panel-title"><span className="panel-dot" />Upcoming</h2>
+        <span className="panel-link">{total} items</span>
+      </div>
+      {loading ? (
+        <p className="empty-copy">Loading your agenda…</p>
+      ) : items.length === 0 ? (
+        <p className="empty-copy">{searchTerm ? 'No matching agenda items.' : 'Your agenda is clear.'}</p>
+      ) : (
+        <div className="agenda-list">
+          {items.map((item) => {
+            const icon = item.item_type === 'task' ? 'tasks' : item.item_type === 'reminder' ? 'reminders' : 'applications'
+            return (
+              <article className="agenda-item" key={`${item.item_type}-${item.id}`}>
+                <time className="agenda-time" dateTime={item.scheduled_at}>
+                  {formatDate(item.scheduled_at, true)}
+                </time>
+                <span className="agenda-mark"><Icon name={icon} size={16} /></span>
+                <span className="agenda-copy">
+                  <strong>{item.title}</strong>
+                  {item.description && <small>{item.description}</small>}
+                </span>
+                <span className={badgeClass(item.status)}>{statusLabel(item.status)}</span>
+              </article>
+            )
+          })}
+        </div>
+      )}
+      <div className="pagination">
+        <span className="task-meta">
+          {total === 0 ? '0 items' : `${offset + 1}–${Math.min(offset + pageSize, total)} of ${total}`}
+        </span>
+        <div className="pagination-actions">
+          <button
+            className="btn-ghost"
+            disabled={offset === 0 || loading}
+            onClick={() => onPageChange(Math.max(0, offset - pageSize))}
+            type="button"
+          >
+            Previous
+          </button>
+          <button
+            className="btn-ghost"
+            disabled={offset + pageSize >= total || loading}
+            onClick={() => onPageChange(offset + pageSize)}
+            type="button"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -860,11 +1076,13 @@ function DashboardView({
   }
 
   return (
+    <>
+    <SummaryCards summary={summary} />
     <div className="dashboard-grid">
       <div className="col-stack">
         <section className="panel">
           <div className="panel-head">
-            <h2 className="panel-title"><span className="panel-dot" />Pipeline Summary</h2>
+            <h2 className="panel-title"><span className="panel-dot" />Application pipeline</h2>
             <button className="panel-link" onClick={() => onNavigate('applications')} type="button">Applications →</button>
           </div>
           <div className="pipeline-row">
@@ -929,6 +1147,14 @@ function DashboardView({
 
         <section className="panel">
           <div className="panel-head">
+            <h2 className="panel-title"><span className="panel-dot" />Recent activity</h2>
+            <button className="panel-link" onClick={() => onNavigate('activities')} type="button">Full log →</button>
+          </div>
+          <ActivityList activities={dashboard.recent_activities.slice(0, 3)} compact />
+        </section>
+
+        <section className="panel">
+          <div className="panel-head">
             <h2 className="panel-title"><span className="panel-dot" />Active Projects</h2>
             <button className="panel-link" onClick={() => onNavigate('projects')} type="button">View all →</button>
           </div>
@@ -981,6 +1207,57 @@ function DashboardView({
           <ApplicationMix summary={summary} />
         </section>
       </div>
+    </div>
+    </>
+  )
+}
+
+function SummaryCards({ summary }: { summary: Dashboard['summary'] }) {
+  const inProgress =
+    summary.applications_preparing +
+    summary.applications_assessment +
+    summary.applications_interview
+  const cards = [
+    {
+      label: 'Applications',
+      value: summary.total_applications,
+      detail: `${summary.applications_applied} submitted`,
+      icon: 'applications',
+      tone: 'violet',
+    },
+    {
+      label: 'In progress',
+      value: inProgress,
+      detail: `${summary.applications_interview} interviews`,
+      icon: 'activities',
+      tone: 'blue',
+    },
+    {
+      label: 'Open tasks',
+      value: summary.open_tasks,
+      detail: `${summary.tasks_due_today} due today`,
+      icon: 'tasks',
+      tone: 'orange',
+    },
+    {
+      label: 'Active projects',
+      value: summary.active_projects,
+      detail: `${summary.activities_this_week} activities this week`,
+      icon: 'projects',
+      tone: 'teal',
+    },
+  ]
+
+  return (
+    <div className="summary-row" aria-label="Career search summary">
+      {cards.map((card) => (
+        <section className="summary-card" key={card.label}>
+          <div className={`summary-icon summary-${card.tone}`}><Icon name={card.icon} size={19} /></div>
+          <span className="summary-label">{card.label}</span>
+          <strong className="summary-value">{card.value}</strong>
+          <span className={`summary-detail detail-${card.tone}`}>{card.detail}</span>
+        </section>
+      ))}
     </div>
   )
 }
@@ -1110,6 +1387,8 @@ function ActivityList({
 
 function ResourceView({
   resource,
+  title,
+  emptyMessage,
   page,
   companies,
   loading,
@@ -1118,6 +1397,8 @@ function ResourceView({
   onPageChange,
 }: {
   resource: ResourceName
+  title?: string
+  emptyMessage?: string
   page: Page<ResourceRecord> | null
   companies: Company[]
   loading: boolean
@@ -1137,13 +1418,13 @@ function ResourceView({
   return (
     <section className="panel resource-panel">
       <div className="panel-head">
-        <h2 className="panel-title"><span className="panel-dot" />{resourceTitles[resource]}</h2>
+        <h2 className="panel-title"><span className="panel-dot" />{title ?? resourceTitles[resource]}</h2>
         <span className="panel-link">{total} records</span>
       </div>
       {loading ? (
         <p className="empty-copy">Loading records…</p>
       ) : rows.length === 0 ? (
-        <p className="empty-copy">{query ? 'No matching records.' : 'No records yet.'}</p>
+        <p className="empty-copy">{query ? 'No matching records.' : emptyMessage ?? 'No records yet.'}</p>
       ) : (
         <div className="activity-list">
           {rows.map((record) => (

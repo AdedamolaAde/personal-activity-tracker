@@ -79,6 +79,20 @@ export type Dashboard = {
   recent_activities: Activity[]
 }
 
+export type AgendaItem = {
+  item_type: string
+  id: string
+  title: string
+  description: string
+  scheduled_at: string
+  status: string
+  application_id?: string
+  task_id?: string
+  project_id?: string
+  event_type?: string | null
+  reminder_channel?: string | null
+}
+
 export type Task = {
   id: string
   title: string
@@ -265,6 +279,20 @@ export function getFunnel(): Promise<{ entries: FunnelEntry[]; total: number }> 
   return request('/api/v1/insights/funnel')
 }
 
+export function getAgenda(offset = 0): Promise<Page<AgendaItem>> {
+  const from = new Date()
+  from.setHours(0, 0, 0, 0)
+  const to = new Date(from)
+  to.setDate(to.getDate() + 30)
+  const query = new URLSearchParams({
+    limit: '20',
+    offset: String(offset),
+    from: from.toISOString(),
+    to: to.toISOString(),
+  })
+  return requestPage(`/api/v1/agenda?${query}`)
+}
+
 const resourcePaths: Record<ResourceName, string> = {
   applications: '/api/v1/applications',
   companies: '/api/v1/companies',
@@ -278,10 +306,12 @@ export function listResource(
   resource: ResourceName,
   offset = 0,
   search = '',
+  status?: string,
 ): Promise<Page<ResourceRecord>> {
   const query = new URLSearchParams({ limit: '20', offset: String(offset) })
-  if (resource === 'applications' && search.trim()) {
-    query.set('search', search.trim())
+  if (resource === 'applications') {
+    if (search.trim()) query.set('search', search.trim())
+    if (status) query.set('status', status)
   }
   return requestPage(`${resourcePaths[resource]}?${query}`)
 }

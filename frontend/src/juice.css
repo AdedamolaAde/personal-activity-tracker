@@ -897,6 +897,11 @@
       color: var(--ink-meta);
     }
 
+    .field-hint {
+      color: var(--ink-meta);
+      font-size: 11px;
+    }
+
     .field input,
     .field select {
       height: 34px;
