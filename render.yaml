@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: personal-activity-tracker-api
+    runtime: go
+    region: frankfurt
+    plan: free
+    buildCommand: mkdir -p bin && GOBIN="$PWD/bin" go install github.com/pressly/goose/v3/cmd/goose@v3.30.2 && go build -o bin/tracker-api ./cmd/api
+    startCommand: ./bin/goose -dir sql/migrations postgres "$DATABASE_URL" up && exec ./bin/tracker-api
+    healthCheckPath: /health/ready
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: personal-activity-tracker-db
+          property: connectionString
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: REGISTRATION_ENABLED
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+
+databases:
+  - name: personal-activity-tracker-db
+    databaseName: tracker
+    user: tracker
+    region: frankfurt
+    plan: free

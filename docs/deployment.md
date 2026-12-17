@@ -16,39 +16,22 @@ CSRF cookies work without cross-origin credentials or CORS configuration.
 - The API reads Render's `PORT` environment variable and falls back to `8080`
   for local development.
 - Do not commit database credentials or put `DATABASE_URL` in Cloudflare.
+- The included Render Blueprint uses Frankfurt and free plans as a temporary
+  setup. Render free web services sleep after inactivity, and free Postgres
+  expires after 30 days. Do not rely on it for durable user data.
 
 ## Render
 
-1. Create a managed PostgreSQL database. Select the same region for the database
-   and API service.
-2. Create a Go Web Service from this repository, with the repository root as
-   its root directory:
+1. In the Render Dashboard choose **New → Blueprint Instance**, connect this
+   repository, and select the `adedamolaade-go-api-cli` branch. Render reads
+   `render.yaml` to create the Go service and PostgreSQL database in Frankfurt.
+2. Confirm the free plans and environment settings in the Blueprint review
+   before creating the resources. The API starts Goose migrations before
+   startup; this is suitable for the single free instance.
 
-   ```text
-   Build command: mkdir -p bin && GOBIN="$PWD/bin" go install github.com/pressly/goose/v3/cmd/goose@v3.30.2 && go build -o bin/tracker-api ./cmd/api
-   Start command: ./bin/tracker-api
-   ```
-
-3. Configure the service environment:
-
-   | Variable | Value |
-   | --- | --- |
-   | `DATABASE_URL` | Render Postgres internal connection URL |
-   | `COOKIE_SECURE` | `true` |
-   | `REGISTRATION_ENABLED` | `true` for open signup; `false` to disable new registrations |
-   | `LOG_LEVEL` | `info` |
-
-4. Set the health-check path to `/health/ready`.
-5. Apply Goose migrations before the service receives traffic. Use Render's
-   pre-deploy command:
-
-   ```sh
-   ./bin/goose -dir sql/migrations postgres "$DATABASE_URL" up
-   ```
-
-6. Copy the service's **public HTTPS URL** (for example,
-   `https://activity-api.onrender.com`) for the Cloudflare Worker. Do not use
-   Render's internal URL for this cross-provider connection.
+3. After the first deploy, copy the service's **public HTTPS URL** (for example,
+   `https://personal-activity-tracker-api.onrender.com`) for the Cloudflare
+   Worker. Do not use Render's internal URL for this cross-provider connection.
 
 ## Cloudflare Workers
 
@@ -60,7 +43,8 @@ login rate limiter uses the originating client IP rather than a caller-supplied
 forwarded header.
 
 1. Connect the GitHub repository under **Workers & Pages → Workers Builds**.
-   Set the root directory to `frontend`.
+   Select the `adedamolaade-go-api-cli` branch and set the root directory to
+   `frontend`.
 2. Set the build command to `npm ci`; set the deploy command to
    `npm run deploy:worker`.
 3. Set the Worker variable `API_ORIGIN` to the Render API's public HTTPS origin,
