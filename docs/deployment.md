@@ -48,7 +48,7 @@ forwarded header.
 2. Set the build command to `npm ci`; set the deploy command to
    `npm run deploy:worker`.
 3. Set the Worker variable `API_ORIGIN` to the Render API's public HTTPS origin,
-   without a path suffix.
+   without a path suffix. The current value is in `frontend/wrangler.jsonc`.
 4. Bind the desired custom domain to the Worker.
 5. Deploy. The frontend calls relative `/api/v1/...` paths; do not set a
    browser-facing API URL to the Render hostname.

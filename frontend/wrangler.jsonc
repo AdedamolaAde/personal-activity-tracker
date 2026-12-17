@@ -3,6 +3,9 @@
   "name": "personal-activity-tracker",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-17",
+  "vars": {
+    "API_ORIGIN": "https://personal-activity-tracker-api.onrender.com"
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
