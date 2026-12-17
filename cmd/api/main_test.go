@@ -17,6 +17,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+func TestAPIListenAddressUsesPortEnvironment(t *testing.T) {
+	t.Setenv("PORT", "")
+	if got := apiListenAddress(); got != ":8080" {
+		t.Fatalf("apiListenAddress() = %q, want %q", got, ":8080")
+	}
+
+	t.Setenv("PORT", "10000")
+	if got := apiListenAddress(); got != ":10000" {
+		t.Fatalf("apiListenAddress() = %q, want %q", got, ":10000")
+	}
+}
+
 // -----------------------------------------------------------------------------
 // Test IDs and credentials
 // -----------------------------------------------------------------------------

@@ -145,7 +145,7 @@ func main() {
 	)
 
 	server := &http.Server{
-		Addr:              ":8080",
+		Addr:              apiListenAddress(),
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -166,6 +166,14 @@ func main() {
 	}
 
 	logger.Info("API server stopped")
+}
+
+func apiListenAddress() string {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	return ":" + port
 }
 
 // refreshReminderQueueMetrics keeps the database-derived gauges current even

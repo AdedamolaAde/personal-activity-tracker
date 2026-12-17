@@ -129,6 +129,13 @@ includes session sign-in and registration, an API-backed dashboard and insights
 view, paginated lists for tracker records, task completion, and quick creation
 of tasks, activities, and task reminders.
 
+## Hosting
+
+The recommended deployment hosts the Go API and PostgreSQL on Render, with the
+Vite frontend and same-origin `/api` proxy on Cloudflare Workers. See
+[the deployment guide](docs/deployment.md) for setup, required environment
+variables, and deployment checks.
+
 ## Go CLI
 
 The `track` CLI calls the API directly and prints the API's JSON response,
